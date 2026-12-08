@@ -11,7 +11,7 @@ const { Engine } = require('../core/engine.cjs');
 
 // Isolated API fixtures never contact Twitch or run desktop effects.
 function fixture(t) {
-  const meta = new Map(), calls = [], claims = [], logs = [], receipts = new Map();
+  const meta = new Map(), calls = [], claims = [], logs = [], receipts = new Map(), purchases = new Map();
   const auth = new EventEmitter();
   auth.saved = { user: { id: '100' }, clientId: 'test-client' };
   auth.validate = async () => {};
@@ -21,7 +21,8 @@ function fixture(t) {
   f.controller = new Twitch({ auth, store: {
     meta: key => meta.get(key), setMeta: (key, value) => meta.set(key, structuredClone(value)), backup() {}, log: (code, data) => logs.push({ code, data }),
     settings: () => ({ language: 'ru' }), redemption: key => receipts.get(key), remember: (key, value) => receipts.set(key, value)
-  }, engine: { redeem: async e => { claims.push(e); await f.wait; return { decision: f.decision, reason: 'obsNotReady' }; } },
+    , purchase: key => purchases.get(key), savePurchase: (key, value) => purchases.set(key, structuredClone(value)), purchases: () => [...purchases.values()]
+  }, engine: { cancel() {}, redeem: async e => { claims.push(e); await f.wait; return { decision: f.decision, reason: 'obsNotReady' }; } },
   fetchImpl: async (url, options) => {
     const u = new URL(url), body = options.body && JSON.parse(options.body);
     calls.push({ url: u, ...options, body });
@@ -75,16 +76,19 @@ test('waiting reason is recorded once per purchase and retries when OBS is ready
   f.decision = 'accepted';
   await f.controller.receive(f.event);
   assert.equal(f.controller.waiting.size, 0);
-  assert.equal(f.calls.at(-1).body.status, 'FULFILLED');
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.controller.purchases()[0].refundable, true);
 });
-test('concurrent EventSub and poll delivery launches and fulfills once', async t => {
+test('concurrent EventSub and poll delivery launches once and stays refundable', async t => {
   const f = fixture(t); let release;
   f.wait = new Promise(resolve => { release = resolve; });
   const a = f.controller.receive(f.event), b = f.controller.receive(f.event);
   assert.equal(a, b); release(); await a;
   assert.equal(f.claims.length, 1);
-  assert.deepEqual(f.calls.filter(c => c.method === 'PATCH').map(c => c.body), [{ status: 'FULFILLED' }]);
-  assert.deepEqual(f.meta.get('twitchSettlements'), {});
+  assert.deepEqual(f.calls.filter(c => c.method === 'PATCH'), []);
+  assert.equal(f.controller.purchases()[0].status, 'UNFULFILLED');
+  await f.controller.receive(f.event);
+  assert.equal(f.claims.length, 1);
 });
 test('held redemptions remain pending, denied modes cancel, other accounts and rewards are ignored', async t => {
   const f = fixture(t);
@@ -96,7 +100,7 @@ test('held redemptions remain pending, denied modes cancel, other accounts and r
   assert.equal(f.calls.at(-1).body.status, 'CANCELED');
 });
 test('failed settlement remains durable and retries without another effect', async t => {
-  const f = fixture(t); f.failPatch = true;
+  const f = fixture(t); f.failPatch = true; f.decision = 'refund';
   await f.controller.receive(f.event);
   assert.equal(Object.keys(f.meta.get('twitchSettlements')).length, 1);
   f.failPatch = false; await f.controller.tick();
@@ -246,4 +250,74 @@ test('refund text supports three languages without control characters or interna
     assert.equal(message.includes(reason), false);
   }
   assert.equal(refundText({ reason: 'obsUnavailable' }), '');
+});
+
+test('history refund cancels only the selected effect and never replays after reconciliation', async t => {
+  const f = fixture(t); const canceled = [];
+  f.controller.engine.cancel = id => canceled.push(id);
+  await f.controller.receive(f.event);
+  await f.controller.refund('100:purchase');
+  assert.equal(f.calls.filter(c => c.method === 'PATCH').length, 1);
+  assert.equal(f.calls.at(-1).body.status, 'CANCELED');
+  assert.equal(f.controller.purchases()[0].status, 'CANCELED');
+  await f.controller.receive(f.event);
+  assert.equal(f.claims.length, 1);
+  await assert.rejects(f.controller.refund('100:purchase'), /refundUnavailable/);
+  assert.equal(canceled.length, 1);
+});
+
+test('manual refund retries durably and never reports an unconfirmed cancellation', async t => {
+  const f = fixture(t); await f.controller.receive(f.event); f.failPatch = true;
+  await assert.rejects(f.controller.refund('100:purchase'));
+  assert.equal(f.controller.purchases()[0].desired, 'CANCELED');
+  assert.equal(f.controller.purchases()[0].refundable, false);
+  f.failPatch = false; await f.controller.tick();
+  assert.equal(f.controller.purchases()[0].status, 'CANCELED');
+});
+
+test('external fulfillment is not refunded or claimed successful, foreign purchases are protected', async t => {
+  const f = fixture(t); await f.controller.receive(f.event);
+  f.auth.saved.user.id = 'other';
+  await assert.rejects(f.controller.refund('100:purchase'), /accountChanged/);
+  f.auth.saved.user.id = '100';
+  f.respond = async () => Response.json({ data: [{ status: 'FULFILLED' }] });
+  await f.controller.refund('100:purchase');
+  assert.equal(f.calls.some(c => c.method === 'PATCH'), false);
+  assert.equal(f.controller.purchases()[0].status, 'FULFILLED');
+  assert.equal(f.logs.some(e => e.code === 'refunded'), false);
+});
+
+test('global pause uses Twitch pause and never resumes a moderator pause', async t => {
+  const f = fixture(t); let paused = false;
+  const remote = { id: 'reward', is_enabled: true, is_paused: false, is_in_stock: true, should_redemptions_skip_request_queue: false };
+  f.controller.store.settings = () => ({ language: 'ru', paused });
+  f.respond = async (_url, options, body) => {
+    if (options.method === 'PATCH') Object.assign(remote, body);
+    return Response.json({ data: [{ ...remote }] });
+  };
+  paused = true; await f.controller.refreshRewards();
+  assert.equal(remote.is_paused, true); assert.equal(remote.is_enabled, true);
+  paused = false; await f.controller.refreshRewards();
+  assert.equal(remote.is_paused, false);
+  remote.is_paused = true; await f.controller.refreshRewards();
+  assert.equal(remote.is_paused, true);
+  assert.equal(f.controller.rewards()[0].observed.paused, true);
+});
+
+test('pending archive pagination progresses past 500 without replaying purchases', async t => {
+  const f = fixture(t);
+  const rows = Array.from({ length: 551 }, (_, i) => ({ id: 'archive-' + i, user_name: 'Viewer', status: 'UNFULFILLED' }));
+  f.respond = async (url) => {
+    if (!url.searchParams.has('status')) return Response.json({ data: [] });
+    const offset = Number(url.searchParams.get('after') || 0);
+    return Response.json({ data: rows.slice(offset, offset + 50), pagination: offset + 50 < rows.length ? { cursor: String(offset + 50) } : {} });
+  };
+  await f.controller.tick();
+  assert.equal(f.claims.length, 500);
+  await f.controller.tick();
+  assert.equal(f.claims.length, 551);
+  await f.controller.tick();
+  assert.equal(f.claims.length, 551);
+  f.controller.stop();
+  assert.equal(f.controller.backfill.size, 0);
 });

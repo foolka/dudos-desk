@@ -44,7 +44,8 @@ class Store {
         CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS effects(id TEXT PRIMARY KEY, data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY, at INTEGER, code TEXT, data TEXT);
-        CREATE TABLE IF NOT EXISTS redemptions(id TEXT PRIMARY KEY, at INTEGER, result TEXT NOT NULL);`);
+        CREATE TABLE IF NOT EXISTS redemptions(id TEXT PRIMARY KEY, at INTEGER, result TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS purchases(id TEXT PRIMARY KEY, at INTEGER NOT NULL, data TEXT NOT NULL);`);
       if (!exists) {
         this.db.exec('BEGIN IMMEDIATE');
         this.setMeta('id', randomUUID());
@@ -94,6 +95,9 @@ class Store {
   }
   redemption(id) { const row = this.db.prepare('SELECT result FROM redemptions WHERE id=?').get(id); return row ? JSON.parse(row.result) : null; }
   remember(id, result) { this.db.prepare('INSERT OR REPLACE INTO redemptions VALUES(?,?,?)').run(id, Date.now(), JSON.stringify(result)); }
+  purchase(id) { const row = this.db.prepare('SELECT data FROM purchases WHERE id=?').get(id); return row ? JSON.parse(row.data) : null; }
+  savePurchase(id, data) { this.db.prepare('INSERT INTO purchases VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(id, data.at, JSON.stringify(data)); }
+  purchases(limit = 300) { return this.db.prepare('SELECT data FROM purchases ORDER BY at DESC LIMIT ?').all(limit).map(row => JSON.parse(row.data)); }
   log(code, data = {}) {
     try {
       this.db.prepare('INSERT INTO history(at,code,data) VALUES(?,?,?)').run(Date.now(), code, JSON.stringify(data));

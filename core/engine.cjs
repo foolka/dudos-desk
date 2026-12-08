@@ -50,17 +50,18 @@ class Engine extends EventEmitter {
     let effect;
     // Never enqueue an allowed effect until the OBS mirror is ready.
     if (!this.ready()) return { ok: false, decision: 'hold', reason: 'obsNotReady' };
-    try { effect = choose(this.store.effects(), input.category); }
+    try { effect = choose(this.store.effects(), input.category, undefined, this.store.meta('lastEffect:' + input.category)); }
     catch { return { ok: false, decision: 'hold', reason: 'emptyCategory' }; }
     const item = { ...payload(effect, input.user, this.store.settings(), this.now()), requiresObs: true };
     const result = { ok: true, decision: 'accepted', eventId: item.eventId, effect: item.id };
     this.store.remember(key, result);
+    this.store.setMeta('lastEffect:' + input.category, effect.id);
     this.enqueue(item);
     return result;
   }
   enqueue(item) {
     this.queue.push(item);
-    this.store.log('queued', { effect: item.id, user: item.user });
+    this.store.log('queued', { effect: item.id, user: item.user, eventId: item.eventId });
     this.pump(); this.changed();
   }
   test(id, delay = 10) {
@@ -90,7 +91,7 @@ class Engine extends EventEmitter {
     }
     const id = this.active.eventId;
     this.timer = this.setTimer(() => this.finish(id, 'timeout'), this.active.duration * 1000);
-    this.store.log('started', { effect: this.active.id, user: this.active.user });
+    this.store.log('started', { effect: this.active.id, user: this.active.user, eventId: this.active.eventId });
     this.changed();
   }
   // Only the trusted desktop renderer starts a shared, bounded media timeline.
@@ -142,7 +143,7 @@ class Engine extends EventEmitter {
   finish(id, reason = 'finished') {
     if (!this.active || this.active.eventId !== id) return false;
     this.clearTimer(this.timer); this.timer = null;
-    this.store.log(reason, { effect: this.active.id, user: this.active.user });
+    this.store.log(reason, { effect: this.active.id, user: this.active.user, eventId: id });
     this.active = null;
     this.changed(); this.pump();
     return true;
@@ -151,6 +152,11 @@ class Engine extends EventEmitter {
     this.store.saveSettings({ paused: value });
     if (!value) this.pump();
     this.changed();
+  }
+  // Cancel only the refunded purchase, without disturbing other queued effects.
+  cancel(eventId) {
+    this.queue = this.queue.filter(item => item.eventId !== eventId);
+    if (!this.finish(eventId, 'canceled')) this.changed();
   }
   // Invalidate delayed work as well as the visible effect and entire queue.
   stop() {

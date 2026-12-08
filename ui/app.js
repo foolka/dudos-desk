@@ -132,6 +132,7 @@ function renderRewards() {
         ${rewardInput(r, 'prompt', 'rewardPrompt', 'text', 'maxlength="200"')}
         <div class="b-form__row">${rewardInput(r, 'cost', 'rewardCost', 'number', 'min="1" max="1000000000" required')}${rewardInput(r, 'color', 'rewardColor', 'color')}</div>
         <div class="b-inline"><label class="b-check"><input data-reward-field="enabled" type="checkbox"${r.enabled ? ' checked' : ''}>${esc(t('rewardEnabled'))}</label><label class="b-check"><input data-reward-field="paused" type="checkbox"${r.paused ? ' checked' : ''}>${esc(t('paused'))}</label></div>
+        <div class="b-muted" data-remote-state="${r.category}"></div>
         <div class="b-rewards__limits">${rewardInput(r, 'cooldown', 'rewardCooldown', 'number', 'min="0" max="604800" required')}${rewardInput(r, 'perStream', 'rewardPerStream', 'number', 'min="0" max="1000000" required')}${rewardInput(r, 'perUser', 'rewardPerUser', 'number', 'min="0" max="1000000" required')}${help('rewardLimitsHelp')}</div>
         <div class="b-inline"><button type="submit">${icon('save')}${esc(t('save'))}</button><button type="button" data-action="publishReward" data-category="${r.category}" class="b-primary">${icon('cloud-upload')}${esc(t(saved.remoteId ? 'updateTwitch' : 'createTwitch'))}</button>${saved.remoteId ? `<button type="button" data-action="deleteReward" data-category="${r.category}" class="b-icon b-danger" title="${esc(t('deleteReward'))}">${icon('trash-2')}</button>` : ''}${help('rewardOwnership')}</div>
       </form>`;
@@ -140,15 +141,24 @@ function renderRewards() {
 function renderHistory() {
   $('#main').innerHTML = `<div class="b-editor__heading"><h1>${esc(t('history'))}</h1><div class="b-inline">${button('backup', 'backup', 'archive')}${button('openProfile', 'openProfile', 'folder-open')}</div></div>
     <div class="b-profile"><span>${esc(t('profile'))}</span><code>${esc(state.profile)}</code></div>
+    <div class="b-muted">${esc(t('refundHistoryHelp'))}</div>
+    <table class="b-history"><thead><tr><th>${esc(t('when'))}</th><th>${esc(t('viewer'))}</th><th>${esc(t('effects'))}</th><th>${esc(t('refundPoints'))}</th></tr></thead><tbody id="purchase-rows"></tbody></table>
+    <dialog id="refund-dialog" class="b-refund-dialog"><h2>${esc(t('refundPoints'))}</h2><div id="refund-viewer"></div><div class="b-inline"><button type="button" data-action="cancelRefund">${esc(t('cancel'))}</button><button type="button" data-action="confirmRefund" class="b-primary">${icon('undo-2')}${esc(t('refundPoints'))}</button></div></dialog>
     <table class="b-history"><thead><tr><th>${esc(t('when'))}</th><th>${esc(t('event'))}</th><th>${esc(t('effects'))}</th><th>${esc(t('viewer'))}</th></tr></thead><tbody id="history-rows"></tbody></table>`;
   updateHistory();
 }
 function updateHistory() {
   if (!$('#history-rows')) return;
+  $('#purchase-rows').innerHTML = (state.purchases || []).map(p => `<tr><td>${esc(new Date(p.at).toLocaleString(state.settings.language))}</td><td>${esc(p.user)}</td><td>${esc(p.effect ? t(p.effect) : p.title)}</td><td>${p.refundable ? `<button type="button" data-action="refund" data-key="${esc(p.key)}">${icon('undo-2')}${esc(t('refundPoints'))}</button>` : esc(t(p.desired ? 'refundPending' : p.status === 'CANCELED' ? 'refunded' : 'refundUnavailable'))}</td></tr>`).join('');
   $('#history-rows').innerHTML = state.history.length ? state.history.map(item => `<tr><td>${esc(new Date(item.at).toLocaleTimeString(state.settings.language))}</td><td>${esc(t(item.code === 'timeout' ? 'finished' : item.code))}${item.data.reason ? `<small>${esc(t(item.data.reason))}</small>` : ''}</td><td>${esc(item.data.effect ? t(item.data.effect) : '')}</td><td>${esc(item.data.user || '')}</td></tr>`).join('') : `<tr><td colspan="4" class="b-muted">${esc(t('emptyHistory'))}</td></tr>`;
+  paintIcons();
 }
 function updateStatus() {
   if (!state) return;
+  for (const reward of state.twitch.rewards) {
+    const label = document.querySelector(`[data-remote-state="${reward.category}"]`), remote = reward.observed;
+    if (label) label.textContent = remote ? `${t('twitchState')}: ${t(!remote.enabled ? 'off' : remote.paused ? 'paused' : remote.inStock === false ? 'rewardOutOfStock' : remote.cooldownUntil && Date.parse(remote.cooldownUntil) > Date.now() ? 'rewardCooldown' : 'ready')}` : '';
+  }
   const r = state.runtime;
   const waitingForObs = state.waitForObs && !state.obsConnected;
   if ($('#runtime')) $('#runtime').textContent = r.delayed ? `${t('delayed')} ${Math.max(0, Math.ceil((r.delayed.at - Date.now()) / 1000))} ${t('seconds')}` : r.paused ? t('paused') : r.active ? `${t('active')}: ${t(r.active.id)} · ${r.queue.length}` : `${t(waitingForObs ? 'obsNotReady' : 'ready')} · ${t('queued')}: ${r.queue.length}`;
@@ -265,6 +275,19 @@ document.addEventListener('click', async event => {
     }
     else if (action === 'theme') { await saveSettings({ theme: state.settings.theme === 'dark' ? 'light' : 'dark' }); render(); }
     else if (action === 'pause') { await call('pause', !state.runtime.paused); state = await call('state'); render(); }
+    else if (action === 'refund') {
+      const purchase = state.purchases.find(p => p.key === target.dataset.key);
+      if (!purchase?.refundable) return;
+      $('#refund-dialog').dataset.key = purchase.key;
+      $('#refund-viewer').textContent = `${purchase.user} · ${purchase.title}`;
+      $('#refund-dialog').showModal();
+    }
+    else if (action === 'cancelRefund') $('#refund-dialog').close();
+    else if (action === 'confirmRefund') {
+      target.disabled = true;
+      try { await call('refundPurchase', $('#refund-dialog').dataset.key); }
+      finally { $('#refund-dialog').close(); target.disabled = false; state = await call('state'); updateHistory(); }
+    }
     else if (action === 'stop') { await call('stop'); state = await call('state'); updateStatus(); }
     else if (action === 'replay') preview();
     else if (action === 'test') { if (dirty) return toast(t('saveFirst')); await call('test', selected); state = await call('state'); updateStatus(); }

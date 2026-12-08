@@ -4,8 +4,8 @@ const REASONS = new Set(['inputFinished', 'inputFocusLost', 'inputEmergency', 'i
 
 // Serialize short-lived helpers and allow key-up cleanup before a replacement.
 class ControlsInput {
-	constructor({ file, spawnImpl = spawn, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, setPulse = setInterval, clearPulse = clearInterval, ended = () => {} }) {
-		Object.assign(this, { file, spawnImpl, now, setTimer, clearTimer, setPulse, clearPulse, ended });
+	constructor({ file, spawnImpl = spawn, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, setPulse = setInterval, clearPulse = clearInterval, ended = () => {}, ready = () => {} }) {
+		Object.assign(this, { file, spawnImpl, now, setTimer, clearTimer, setPulse, clearPulse, ended, ready });
 		this.epoch = 0; this.pending = Promise.resolve(); this.wanted = null; this.job = null;
 	}
 	async start(active) {
@@ -26,7 +26,7 @@ class ControlsInput {
 			const done = (code, signal) => {
 				if (job.done) return;
 				job.done = true;
-				this.clearTimer(job.timer); this.clearTimer(job.killTimer); this.clearPulse(job.pulse);
+				this.clearTimer(job.timer); this.clearTimer(job.killTimer); this.clearTimer(job.startTimer); this.clearPulse(job.pulse);
 				job.child.stdin.destroy();
 				if (this.job === job) this.job = null;
 				const finish = () => {
@@ -41,12 +41,25 @@ class ControlsInput {
 			job.child.stdout.on('data', bytes => {
 				job.buffer = (job.buffer + bytes.toString()).slice(-512);
 				const lines = job.buffer.split(/\r?\n/); job.buffer = lines.pop();
-				for (const line of lines) if (REASONS.has(line)) job.reason = line;
+				for (const line of lines) {
+					if (REASONS.has(line)) job.reason = line;
+					if (line === 'ready' && !job.ready && !job.stopping) {
+						job.ready = true; this.clearTimer(job.startTimer);
+						this.ready(job.eventId);
+					}
+				}
 			});
-			job.child.stdin.on('error', () => { if (this.job === job) void this.stop(job.eventId); });
+			const failed = () => {
+				if (this.job !== job || job.stopping) return;
+				void this.stop(job.eventId);
+				this.ended(job.eventId, 'inputUnavailable');
+			};
+			job.child.stdin.on('error', failed);
 			const ping = () => { if (!job.stopping && !job.child.stdin.destroyed) job.child.stdin.write('ping\n'); };
 			ping(); job.pulse = this.setPulse(ping, 250);
 			job.timer = this.setTimer(() => { if (this.job === job) void this.stop(job.eventId); }, remaining);
+			job.startTimer = this.setTimer(() => { if (!job.ready) failed(); }, Math.min(3000, remaining));
+			job.startTimer.unref?.();
 			job.pulse.unref?.(); job.timer.unref?.();
 		} catch {
 			this.job = null; this.wanted = null;
@@ -72,7 +85,7 @@ class ControlsInput {
 		const job = this.job;
 		if (!job) return this.pending;
 		this.job = null; job.stopping = true;
-		this.clearTimer(job.timer); this.clearPulse(job.pulse);
+		this.clearTimer(job.timer); this.clearTimer(job.startTimer); this.clearPulse(job.pulse);
 		job.killTimer = this.setTimer(() => { try { job.child.kill(); } catch {} }, 1500);
 		job.killTimer.unref?.();
 		try { job.child.stdin.end('stop\n'); } catch { try { job.child.kill(); } catch {} }

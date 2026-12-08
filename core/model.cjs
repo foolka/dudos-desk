@@ -51,8 +51,9 @@ function normalizeSettings(input = {}) {
 }
 
 // Draw from integer weights without rounding or an inclusive upper bound.
-function choose(effects, category, rng = randomInt) {
-  const candidates = effects.filter(e => e.enabled && e.category === category && e.weight > 0);
+function choose(effects, category, rng = randomInt, previous = '') {
+  let candidates = effects.filter(e => e.enabled && e.category === category && e.weight > 0);
+  if (candidates.some(e => e.id !== previous)) candidates = candidates.filter(e => e.id !== previous);
   const total = candidates.reduce((n, e) => n + e.weight, 0);
   if (!total) throw Error('emptyCategory');
   let roll = rng(total);

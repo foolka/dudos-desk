@@ -104,6 +104,15 @@ test('spawn errors and a broken parent pipe cannot leave an input helper request
 	f.children[1].child.stdin.emit('error', Error('closed pipe'));
 	assert.equal(f.children[1].child.stdin.endValue, 'stop\n');
 	f.children[1].child.emit('close', 0); await f.guard.pending;
+	assert.deepEqual(f.ended.at(-1), ['pipe', 'inputUnavailable']);
 	assert.equal(f.guard.job, null);
 	assert.equal(f.timers.size, 0); assert.equal(f.pulses.size, 0);
+});
+
+test('helper must confirm readiness; missing acknowledgement is an error, not success', async () => {
+	const f = fixture(); await f.guard.start(f.active('silent', 'invert_mouse'));
+	[...f.timers].find(timer => timer.ms === 3000).fn();
+	assert.deepEqual(f.ended, [['silent', 'inputUnavailable']]);
+	f.children[0].child.emit('close', 0); await f.guard.pending;
+	assert.equal(f.timers.size, 0);
 });

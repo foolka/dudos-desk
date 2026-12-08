@@ -43,6 +43,13 @@ test('weighted draw visits exactly the intended buckets', () => {
   assert.throws(() => choose(e.map(x => ({ ...x, weight: 0 })), 'normal'));
   assert.equal(choose(e.map(x => ({ ...x, enabled: x.id === 'bsod' })), 'normal').id, 'bsod');
 });
+
+test('previous effect is excluded only when another eligible choice exists', () => {
+  const effects = ['invert_mouse', 'invert_wasd'].map(id => normalizeEffect(id));
+  assert.equal(choose(effects, 'strong', () => 0, 'invert_mouse').id, 'invert_wasd');
+  assert.equal(choose([effects[0]], 'strong', () => 0, 'invert_mouse').id, 'invert_mouse');
+  assert.equal(choose([effects[0], { ...effects[1], weight: 0 }], 'strong', () => 0, 'invert_mouse').id, 'invert_mouse');
+});
 test('settings reject unsupported modes and invalid guard configuration', () => {
   assert.equal(normalizeSettings().acknowledged, false);
   assert.throws(() => normalizeSettings({ guard: true }));

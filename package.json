@@ -1,7 +1,7 @@
 {
   "name": "dudos-desk",
   "productName": "Dudos Desk",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "private": true,
   "description": "Local playful desktop effects and OBS mirror for streamers",
   "author": "FermionaPlay",
@@ -33,9 +33,11 @@
   },
   "overrides": {
     "@electron/asar": {
-      "glob": "14.0.3",
-      "minimatch": "11.0.2"
-    }
+      "glob": "14.0.7",
+      "minimatch": "11.0.10"
+    },
+    "cross-spawn": "7.1.2",
+    "ws": "8.23.1"
   },
   "devDependencies": {
     "electron": "42.11.18",

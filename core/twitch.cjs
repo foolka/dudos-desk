@@ -31,8 +31,9 @@ function twitchFields(r, creating = false) {
 class Twitch {
   constructor({ auth, store, engine, sdk = loadSdk, fetchImpl = fetch, changed = () => {} }) {
     Object.assign(this, { auth, store, engine, sdk, fetchImpl, changed });
-    this.epoch = 0; this.status = 'signed_out'; this.inflight = new Map(); this.writes = new Set(); this.waiting = new Map();
+    this.epoch = 0; this.status = 'signed_out'; this.inflight = new Map(); this.writes = new Set(); this.waiting = new Map(); this.lastRewards = 0;
     this.onRetry = () => this.reconnect();
+    this.backfill = new Map();
     auth.on('retry', this.onRetry);
   }
   account() { return this.auth.saved?.user.id || ''; }
@@ -41,6 +42,45 @@ class Twitch {
   rewards() { const saved = this.store.meta('twitchRewards') || {}; return CATEGORIES.map(c => ({ ...rewardFields(c), ...saved[c] })); }
   view() { return { status: this.status, rewards: this.rewards(), pending: Object.keys(this.store.meta('twitchSettlements') || {}).length, chatPermission: this.auth.saved?.token?.scope?.includes('user:write:chat') === true }; }
   put(r) { this.store.setMeta('twitchRewards', { ...(this.store.meta('twitchRewards') || {}), [r.category]: r }); this.changed(); }
+  purchases() { return this.store.purchases().map(p => ({ ...p, refundable: this.owns(p) && p.status === 'UNFULFILLED' && !p.desired })); }
+  // Keep effect completion separate from Twitch settlement, including across restarts.
+  async refund(key) {
+    const purchase = this.store.purchase(key);
+    if (!purchase || !this.owns(purchase)) throw Error('accountChanged');
+    if (purchase.status !== 'UNFULFILLED' || purchase.desired) throw Error('refundUnavailable');
+    const job = { ...purchase, desired: 'CANCELED', reason: 'manualRefund' };
+    this.store.backup();
+    this.store.savePurchase(key, job);
+    this.store.setMeta('twitchSettlements', { ...(this.store.meta('twitchSettlements') || {}), [key]: job });
+    this.engine.cancel(purchase.eventId);
+    this.changed();
+    await this.settle(key, job);
+  }
+  // Observe external pauses; resume only a pause that this application owns.
+  async refreshRewards() {
+    const result = await this.request('GET', 'channel_points/custom_rewards', { only_manageable_rewards: 'true' });
+    for (const r of this.rewards().filter(r => r.remoteId && this.owns(r))) {
+      const remote = result.data?.find(item => item.id === r.remoteId);
+      if (!remote) continue;
+      let autoPaused = r.autoPaused === true, paused = remote.is_paused;
+      const shouldPause = this.store.settings().paused;
+      const patch = {};
+      if (remote.should_redemptions_skip_request_queue === true) patch.should_redemptions_skip_request_queue = false;
+      if (shouldPause && !paused && remote.is_enabled) { patch.is_paused = true; autoPaused = true; }
+      else if (!shouldPause && autoPaused && !r.paused) { patch.is_paused = false; autoPaused = false; }
+      if (Object.keys(patch).length) {
+        const updated = await this.request('PATCH', 'channel_points/custom_rewards', { id: r.remoteId }, patch);
+        const saved = updated.data?.find(item => item.id === r.remoteId);
+        if (!saved || (patch.is_paused !== undefined && saved.is_paused !== patch.is_paused)) throw Error('twitchRequestFailed');
+        paused = saved.is_paused;
+      }
+      const observed = { enabled: remote.is_enabled, paused, inStock: remote.is_in_stock, cooldownUntil: remote.cooldown_expires_at || '', checkedAt: Date.now() };
+      if (r.observed && (r.observed.paused !== paused || r.observed.enabled !== remote.is_enabled)) this.store.log('rewardStateChanged', { user: r.title, reason: paused ? 'paused' : remote.is_enabled ? 'ready' : 'off' });
+      const latest = this.rewards().find(item => item.category === r.category);
+      if (latest.remoteId === r.remoteId && this.owns(latest)) this.put({ ...latest, autoPaused, observed });
+    }
+    this.lastRewards = Date.now();
+  }
   save(category, input) {
     const existing = this.rewards().find(r => r.category === category);
     if (this.writes.has(category) || existing?.sync === 'creating') throw Error('rewardBusy');
@@ -121,6 +161,7 @@ class Twitch {
     if (!reward) return Promise.resolve();
     const key = event.account + ':' + event.id;
     if (this.inflight.has(key)) return this.inflight.get(key);
+    if (this.store.purchase(key)) return Promise.resolve();
     const epoch = this.epoch;
     const run = (async () => {
       const result = await this.engine.redeem({ category: reward.category, rewardId: reward.remoteId, redemptionId: event.id, user: event.user });
@@ -130,7 +171,9 @@ class Twitch {
         this.status = result.reason; this.changed(); return;
       }
       this.waiting.delete(key);
-      const settlement = { account: reward.account, clientId: reward.clientId, rewardId: reward.remoteId, id: event.id, desired: result.decision === 'accepted' ? 'FULFILLED' : 'CANCELED', reason: result.reason, user: event.user, language: this.store.settings().language };
+      const settlement = { key, at: Date.now(), account: reward.account, clientId: reward.clientId, rewardId: reward.remoteId, id: event.id, eventId: result.eventId, effect: result.effect, title: reward.title, status: 'UNFULFILLED', desired: result.decision === 'accepted' ? '' : 'CANCELED', reason: result.reason, user: event.user, language: this.store.settings().language };
+      this.store.savePurchase(key, settlement);
+      if (!settlement.desired) { this.status = 'twitchConnected'; this.changed(); return; }
       this.store.setMeta('twitchSettlements', { ...(this.store.meta('twitchSettlements') || {}), [key]: settlement });
       await this.settle(key, settlement);
       if (epoch === this.epoch) { this.status = 'twitchConnected'; this.changed(); }
@@ -155,12 +198,22 @@ class Twitch {
     let status = existing.data[0]?.status;
     if (!status) throw Error('twitchRequestFailed');
     if (status === 'UNFULFILLED') {
+      // Old pending confirmations must not consume the new refund opportunity.
+      if (job.desired === 'FULFILLED') {
+        this.store.savePurchase(key, { ...job, key, at: job.at || Date.now(), status, desired: '' });
+        const pending = this.store.meta('twitchSettlements') || {}; delete pending[key]; this.store.setMeta('twitchSettlements', pending);
+        return;
+      }
       const updated = await this.request('PATCH', 'channel_points/custom_rewards/redemptions', { reward_id: job.rewardId, id: job.id }, { status: job.desired });
-      status = updated.data?.[0]?.status;
+      status = updated.data?.find(item => item.id === job.id)?.status;
       if (status !== job.desired) throw Error('twitchRequestFailed');
     }
     const pending = this.store.meta('twitchSettlements') || {}; delete pending[key]; this.store.setMeta('twitchSettlements', pending);
+    const purchase = this.store.purchase(key);
+    if (purchase) this.store.savePurchase(key, { ...purchase, status, desired: '' });
+    if (job.reason === 'manualRefund') this.store.log(status === 'CANCELED' ? 'refunded' : 'refundUnavailable', { user: job.user, effect: job.effect, eventId: job.eventId });
     if (status === 'CANCELED' && job.desired === 'CANCELED') await this.notifyRefund(job);
+    this.changed();
   }
   // Mark before sending: an ambiguous network response must not duplicate chat messages.
   async notifyRefund(job) {
@@ -189,13 +242,17 @@ class Twitch {
     const epoch = this.epoch; this.busy = true;
     try {
       await this.auth.validate();
+      if (Date.now() - this.lastRewards >= 60000) await this.refreshRewards();
       for (const r of this.rewards().filter(r => r.remoteId && this.owns(r))) {
-        let after = '';
+        let after = this.backfill.get(r.remoteId) || '';
         for (let page = 0; page < 10 && epoch === this.epoch; page++) {
           const result = await this.request('GET', 'channel_points/custom_rewards/redemptions', { reward_id: r.remoteId, status: 'UNFULFILLED', first: '50', sort: 'OLDEST', ...(after ? { after } : {}) });
           if (epoch !== this.epoch) return;
           for (const e of result.data) await this.receive({ account: r.account, id: e.id, rewardId: r.remoteId, user: e.user_name, status: e.status });
-          after = result.pagination?.cursor; if (!after) break;
+          after = result.pagination?.cursor;
+          if (after) this.backfill.set(r.remoteId, after);
+          else this.backfill.delete(r.remoteId);
+          if (!after) break;
         }
       }
       for (const [key, job] of Object.entries(this.store.meta('twitchSettlements') || {}).slice(0, 40)) {
@@ -203,7 +260,7 @@ class Twitch {
         if (this.inflight.has(key)) continue;
         await this.settle(key, job);
       }
-    } catch { if (epoch === this.epoch) { this.status = 'twitchRetry'; this.changed(); } }
+    } catch { if (epoch === this.epoch) { this.backfill.clear(); this.status = 'twitchRetry'; this.changed(); } }
     finally { this.busy = false; }
   }
   async connect() {
@@ -215,6 +272,16 @@ class Twitch {
       if (epoch !== this.epoch) return;
       const listener = this.listener = new sdk.EventSubWsListener({ apiClient: new sdk.ApiClient({ authProvider }), logger: { minLevel: 'error' } });
       listener.onChannelRedemptionAdd(this.account(), e => { if (epoch === this.epoch) void this.receive({ account: e.broadcasterId, id: e.id, rewardId: e.rewardId, user: e.userDisplayName, status: e.status }); });
+      listener.onChannelRedemptionUpdate(this.account(), e => {
+        if (epoch !== this.epoch) return;
+        const key = e.broadcasterId + ':' + e.id, p = this.store.purchase(key);
+        const status = String(e.status).toUpperCase();
+        if (!p || !this.owns(p) || !['CANCELED', 'FULFILLED'].includes(status)) return;
+        this.store.savePurchase(key, { ...p, status, desired: '' });
+        if (status === 'CANCELED') this.engine.cancel(p.eventId);
+        this.changed();
+      });
+      listener.onChannelRewardUpdate(this.account(), () => { if (epoch === this.epoch) { this.lastRewards = 0; void this.tick(); } });
       listener.onSubscriptionCreateSuccess(() => { if (epoch === this.epoch) { this.status = 'twitchConnected'; this.changed(); } });
       listener.onSubscriptionCreateFailure(() => { if (epoch === this.epoch) this.reconnect(); });
       listener.onUserSocketDisconnect(() => { if (epoch === this.epoch) { this.status = 'twitchRetry'; this.changed(); } });
@@ -224,7 +291,7 @@ class Twitch {
     } catch { if (epoch === this.epoch) this.reconnect(); }
   }
   reconnect() { this.stop(); this.status = 'twitchRetry'; this.changed(); if (!this.auth.invalid && !this.closed) { this.retry = setTimeout(() => void this.connect(), 15000); this.retry.unref(); } }
-  stop() { this.epoch++; clearInterval(this.timer); clearTimeout(this.retry); this.listener?.stop(); this.listener = null; this.status = 'signed_out'; }
+  stop() { this.epoch++; this.backfill.clear(); this.lastRewards = 0; clearInterval(this.timer); clearTimeout(this.retry); this.listener?.stop(); this.listener = null; this.status = 'signed_out'; }
   close() { this.closed = true; this.stop(); this.auth.off('retry', this.onRetry); }
 }
 module.exports = { Twitch, rewardFields, twitchFields };

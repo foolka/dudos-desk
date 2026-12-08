@@ -1,5 +1,8 @@
 const messages = {
   ru: {
+    cancel: 'Отмена', refundPoints: 'Вернуть баллы', refundPending: 'Возврат ожидает Twitch', refundUnavailable: 'Возврат недоступен',
+    refundHistoryHelp: 'Новые покупки остаются доступными для возврата после эффекта. Старые покупки, уже выполненные на Twitch, вернуть нельзя.',
+    twitchState: 'Сейчас на Twitch', rewardOutOfStock: 'Лимит награды / недоступна', rewardStateChanged: 'Изменилось состояние награды', inputReady: 'Обработчик управления запущен', canceled: 'Отменено',
     sourceNamesTitle: 'Важно: укажи точные названия источников игры из OBS',
     sourceNamesBody: 'Скопируй имена именно из списка «Источники» OBS, со всеми пробелами и знаками, по одному в строке. Включи проверку ниже и сохрани настройки: активен хотя бы один игровой источник — эффект разрешён; все неактивны — возврат баллов и сообщение в Twitch. Запрещённый источник имеет приоритет. Ошибка имени или связи не означает неактивность: покупка ждёт повторной проверки, эффект не запускается. Без галочки режим игры не проверяется.',
     chatPermissionRequired: 'Для сообщений о возврате снова войди через Twitch и разреши отправку сообщений в чат. Награды и возврат баллов доступны и без этого разрешения.',
@@ -45,6 +48,9 @@ const messages = {
     obsUnavailable: 'OBS недоступен или источники настроены неверно.', blockedSource: 'Активен запрещённый источник.', noPcSource: 'Игровой источник не активен.', pcSource: 'Игровой источник активен.', secureStorage: 'Windows не смогла открыть защищённое хранилище.', fileAccess: 'Нет доступа к файлу.', operationFailed: 'Действие не выполнено.', saveFirst: 'Сначала сохрани изменения.', closing: 'Приложение закрывается.'
   },
   uk: {
+    cancel: 'Скасувати', refundPoints: 'Повернути бали', refundPending: 'Повернення очікує Twitch', refundUnavailable: 'Повернення недоступне',
+    refundHistoryHelp: 'Нові покупки залишаються доступними для повернення після ефекту. Старі покупки, вже виконані на Twitch, повернути не можна.',
+    twitchState: 'Зараз на Twitch', rewardOutOfStock: 'Ліміт нагороди / недоступна', rewardStateChanged: 'Змінився стан нагороди', inputReady: 'Обробник керування запущено', canceled: 'Скасовано',
     sourceNamesTitle: 'Важливо: вкажи точні назви ігрових джерел з OBS',
     sourceNamesBody: 'Скопіюй назви саме зі списку «Джерела» OBS, з усіма пробілами та знаками, по одній у рядку. Увімкни перевірку нижче та збережи налаштування: активне хоча б одне ігрове джерело — ефект дозволено; усі неактивні — повернення балів і повідомлення в Twitch. Заборонене джерело має пріоритет. Помилка назви або зв’язку не означає неактивність: купівля очікує повторної перевірки, ефект не запускається. Без прапорця ігровий режим не перевіряється.',
     chatPermissionRequired: 'Для повідомлень про повернення знову увійди через Twitch і дозволь надсилання повідомлень у чат. Нагороди та повернення балів доступні й без цього дозволу.',
@@ -90,6 +96,9 @@ const messages = {
     obsUnavailable: 'OBS недоступний або джерела налаштовано неправильно.', blockedSource: 'Активне заборонене джерело.', noPcSource: 'Ігрове джерело не активне.', pcSource: 'Ігрове джерело активне.', secureStorage: 'Windows не змогла відкрити захищене сховище.', fileAccess: 'Немає доступу до файлу.', operationFailed: 'Дію не виконано.', saveFirst: 'Спочатку збережи зміни.', closing: 'Застосунок закривається.'
   },
   en: {
+    cancel: 'Cancel', refundPoints: 'Refund points', refundPending: 'Waiting for Twitch refund', refundUnavailable: 'Refund unavailable',
+    refundHistoryHelp: 'New purchases remain refundable after playback. Older purchases already fulfilled on Twitch cannot be refunded.',
+    twitchState: 'Currently on Twitch', rewardOutOfStock: 'Reward limit / unavailable', rewardStateChanged: 'Reward state changed', inputReady: 'Input handler started', canceled: 'Canceled',
     sourceNamesTitle: 'Important: enter the exact OBS game source names',
     sourceNamesBody: 'Copy names from the OBS Sources list, including spaces and punctuation, one per line. Enable the check below and save: at least one active game source allows effects; all inactive sources trigger a points refund and a Twitch message. Blocked sources take priority. A missing name or connection error is not inactivity: the purchase waits for another check without starting an effect. With the checkbox off, game mode is not checked.',
     chatPermissionRequired: 'Sign in with Twitch again and allow chat messages to announce refunds. Rewards and points refunds remain available without this extra permission.',

@@ -50,7 +50,7 @@ function privateLoad(name) {
 function theme() { nativeTheme.themeSource = store.settings().theme; win?.setBackgroundColor(store.settings().theme === 'dark' ? '#191e21' : '#f4f7f8'); }
 function state() {
   return { version: app.getVersion(), effects: store.effects(), settings: store.settings(), runtime: engine.view(),
-    overlayUrl: `http://127.0.0.1:${port}/overlay#${store.meta('overlayKey')}`, obsConnected: server.connected(), history: store.history(),
+    overlayUrl: `http://127.0.0.1:${port}/overlay#${store.meta('overlayKey')}`, obsConnected: server.connected(), history: store.history(), purchases: twitch.purchases(),
     displays: screen.getAllDisplays().map((d, i) => ({ id: String(d.id), label: d.label || `Display ${i + 1}`, width: d.size.width, height: d.size.height })),
     hasPassword: fs.existsSync(path.join(profile, 'obs.bin')), auth: auth.view(), twitch: twitch.view(), obsRecovery: recovery.view(), waitForObs: store.meta('waitForObs') !== false, profile, shortcut, test,
     mediaUrls: Object.fromEntries(store.effects().filter(e => e.kind === 'fullscreen').map(e => [e.id, { mediaUrl: server.mediaUrl(e.file), soundUrl: e.sound ? server.mediaUrl(e.sound) : '' }])) };
@@ -105,6 +105,7 @@ app.whenReady().then(async () => {
   engine = new Engine(store, { guard: settings => sourceGuard(settings, secretLoad()), ready: () => store.meta('waitForObs') === false || !!server?.connected() });
   controlsInput = new ControlsInput({
     file: path.join(app.isPackaged ? process.resourcesPath : __dirname, 'native/ControlsInput.exe'),
+    ready: eventId => { if (engine.active?.eventId === eventId) store.log('inputReady', { effect: engine.active.id, user: engine.active.user, eventId }); },
     ended: (eventId, reason) => {
       if (engine?.active?.eventId !== eventId) return;
       store.log('inputWarning', { effect: engine.active.id, reason });
@@ -164,7 +165,8 @@ app.whenReady().then(async () => {
     },
     saveEffect: ({ id, effect }) => store.saveEffect(id, effect),
     settings: input => { const result = store.saveSettings(input); theme(); return result; },
-    pause: value => engine.pause(value === true),
+    pause: value => { engine.pause(value === true); twitch.lastRewards = 0; if (!test) void twitch.tick(); },
+    refundPurchase: key => twitch.refund(key),
     stop: () => engine.stop(),
     test: id => engine.test(id, 10),
     sound: async id => {
