@@ -16,9 +16,12 @@ async function pixels(page, png) {
     const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
     const ctx = canvas.getContext('2d'); ctx.drawImage(image, 0, 0);
     const rgba = ctx.getImageData(0, 0, image.width, image.height).data;
-    let visible = 0;
-    for (let i = 3; i < rgba.length; i += 4) if (rgba[i] > 0) visible++;
-    return { visible, total: image.width * image.height };
+    let visible = 0, density = 0;
+    for (let i = 3; i < rgba.length; i += 4) {
+      if (rgba[i] > 0) visible++;
+      density += rgba[i];
+    }
+    return { visible, density, total: image.width * image.height };
   }, png.toString('base64'));
 }
 (async () => {
@@ -170,6 +173,35 @@ async function pixels(page, png) {
       assert.equal(engine.active, null);
       await desktop.close();
     }
+    // Measure the actual transparent raster and check an in-progress refresh.
+    const counts = [], density = [];
+    for (let n = 1; n <= 4; n++) {
+      engine.test('frost');
+      await page.waitForFunction(num => document.querySelectorAll('.b-frost__ice').length === num, n === 4 ? 1 : n);
+      if (n === 2) {
+        await page.reload();
+        await page.waitForFunction(() => document.querySelectorAll('.b-frost__ice').length === 2);
+      }
+      await page.waitForTimeout(700);
+      const artwork = await page.locator('.b-frost__spray').evaluateAll(async els => {
+        await Promise.all(els.map(img => img.decode()));
+        return { assets: new Set(els.map(img => img.src)).size, sizes: els.map(img => [img.width, img.naturalWidth]) };
+      });
+      assert.equal(artwork.assets, 2);
+      assert.ok(artwork.sizes.every(([width, native]) => width > 0 && width <= native));
+      const png = await page.screenshot({ omitBackground: true });
+      const alpha = await pixels(page, png);
+      counts.push(alpha.visible);
+      density.push(alpha.density);
+      if (process.env.DUDOS_OVERLAY_SCREENSHOTS) fs.writeFileSync(path.join(process.env.DUDOS_OVERLAY_SCREENSHOTS, 'frost-' + n + '.png'), png);
+    }
+    console.log('Frost visible pixels', counts);
+    assert.ok(counts[3] > 500000);
+    assert.ok(density[3] > 1.2 * density[2]);
+    for (let i = 0; i < 3; i++) assert.ok(Math.abs(counts[i] / counts[3] - (i + 1) / 3) < .11);
+    engine.stop();
+    await page.waitForFunction(() => !document.querySelector('.b-frost__ice'));
+    assert.equal((await pixels(page, await page.screenshot({ omitBackground: true }))).visible, 0);
     assert.deepEqual(errors, []);
     console.log('Overlay: 7 nonblank effects, input-effect countdowns without hooks, protocol reload preserves active/queued work, captcha scale/centering/bounds, read-only live mirror, transparent backgrounds, reconnect and Esc verified without desktop activation.');
   } finally { await browser.close(); server.close(); engine.dispose(); store.close(); }

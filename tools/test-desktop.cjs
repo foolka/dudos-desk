@@ -19,6 +19,39 @@ const path = require('node:path');
       const { createDesktopWindow } = require(path.join(app.getAppPath(), 'core/desktop-window.cjs'));
       const report = [];
       for (const [index, display] of screen.getAllDisplays().entries()) {
+        const frost = createDesktopWindow(BrowserWindow, display, false, path.join(app.getAppPath(), 'overlay/frost-preload.cjs'));
+        try {
+          await frost.loadFile(path.join(app.getAppPath(), 'overlay/frost.html'));
+          assert.deepEqual(frost.getContentBounds(), display.bounds);
+          frost.webContents.send('frost:state', [{ eventId: 'test', layout: 2613, full: true, endsAt: Date.now() + 10000 }]);
+          const detail = await frost.webContents.executeJavaScript(`(async () => {
+            const image = new Image();
+            image.src = 'frost.webp';
+            await Promise.all([image, ...document.images].map(img => img.decode()));
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const sprays = [...document.querySelectorAll('.b-frost__spray')];
+            return { assets: new Set(sprays.map(el => el.src)).size,
+              sharp: sprays.every(el => el.naturalWidth >= el.width && el.naturalHeight >= el.height) };
+          })()`);
+          assert.equal(detail.assets, 2);
+          if (display.bounds.width <= 2560 && display.bounds.height <= 1440) assert.ok(detail.sharp);
+          // Image decoding can finish before a hidden compositor submits its first nonempty frame.
+          const deadline = Date.now() + 3000;
+          let data, width, height, frames = 0;
+          do {
+            const bitmap = await frost.webContents.capturePage();
+            ({ width, height } = bitmap.getSize());
+            data = bitmap.toBitmap();
+            frames++;
+            if (data.some((value, i) => (i & 3) === 3 && value > 15)) break;
+            await new Promise(resolve => setTimeout(resolve, 30));
+          } while (Date.now() < deadline);
+          const alpha = (x, y) => data[(y * width + x) * 4 + 3];
+          for (const x of [0, width - 1]) assert.ok(Array.from({ length: height }, (_, y) => alpha(x, y)).some(a => a > 15 && a < 221));
+          for (const y of [0, height - 1]) assert.ok(Array.from({ length: width }, (_, x) => alpha(x, y)).some(a => a > 15 && a < 221));
+          assert.ok(!frost.isVisible() && !frost.isFocused());
+          report.push({ display: index, width, height, frames, effect: 'frost', ...detail });
+        } finally { frost.destroy(); }
         for (const interactive of [false, true]) {
           const window = createDesktopWindow(BrowserWindow, display, interactive, undefined);
           try {

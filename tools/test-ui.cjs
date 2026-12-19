@@ -126,7 +126,16 @@ async function captchaSize(value) {
     await page.locator('#effect-form button[type=submit]').click();
     await page.waitForFunction(() => document.querySelector('#save-status').textContent === 'Сохранено');
     await page.locator('[data-view=rewards]').click();
-    assert.equal(await page.locator('[data-reward-form]').count(), 2);
+    assert.equal(await page.locator('[data-reward-form]').count(), 3);
+    const ice = page.locator('[data-reward-form=frost]');
+    assert.equal(await ice.locator('[data-reward-field=cost]').inputValue(), '500');
+    for (let i = 1; i <= 4; i++) {
+      await action('frostTest');
+      await page.waitForFunction(count => document.querySelector('.js-frost-status').textContent === (count === 4 ? 'Полная заморозка' : count + ' / 3'), i);
+    }
+    assert.ok(await ice.locator('[data-action=frostTest]').isDisabled());
+    await action('stop');
+    assert.deepEqual((await state()).runtime.frost, []);
     const reward = page.locator('[data-reward-form=normal]');
     for (const name of ['perStream', 'perUser', 'cooldown']) assert.equal(await reward.locator(`[data-reward-field=${name}]`).inputValue(), '0');
     await reward.locator('[data-reward-field=title]').fill('Test reward');

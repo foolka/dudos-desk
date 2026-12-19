@@ -1,4 +1,5 @@
 const { EventEmitter } = require('node:events');
+const { Frost } = require('./frost.cjs');
 const { choose, payload } = require('./model.cjs');
 
 class Engine extends EventEmitter {
@@ -6,14 +7,15 @@ class Engine extends EventEmitter {
     super();
     this.store = store; this.guard = guard; this.ready = ready; this.now = now; this.setTimer = setTimer; this.clearTimer = clearTimer;
     this.queue = []; this.active = null; this.timer = null; this.delayed = null; this.epoch = 0; this.chain = Promise.resolve(); this.closed = false; this.pending = 0;
+    this.frost = new Frost(this);
   }
-  view() { return { active: this.active, queue: this.queue, delayed: this.delayed && { id: this.delayed.id, at: this.delayed.at }, paused: this.store.settings().paused }; }
+  view() { return { active: this.active, frost: this.frost.layers, queue: this.queue, delayed: this.delayed && { id: this.delayed.id, at: this.delayed.at }, paused: this.store.settings().paused }; }
   changed() { this.emit('change', this.view()); }
-  reason() {
+  reason(independent = false) {
     if (this.closed) return 'closing';
     if (!this.store.settings().acknowledged) return 'acknowledgeFirst';
     if (this.store.settings().paused) return 'paused';
-    if (this.queue.length >= 20) return 'queueFull';
+    if (!independent && this.queue.length >= 20) return 'queueFull';
     return '';
   }
   // Serialize redemptions, including asynchronous OBS checks and duplicate claims.
@@ -28,18 +30,20 @@ class Engine extends EventEmitter {
   }
   async accept(input, epoch, deadline) {
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!input || !['normal', 'strong'].includes(input.category) || !uuid.test(input.rewardId) || !uuid.test(input.redemptionId) || typeof input.user !== 'string' || input.user.length > 60) throw Error('invalidRedemption');
+    if (!input || !['normal', 'strong', 'frost'].includes(input.category) || !uuid.test(input.rewardId) || !uuid.test(input.redemptionId) || typeof input.user !== 'string' || input.user.length > 60) throw Error('invalidRedemption');
     const key = input.rewardId.toLowerCase() + ':' + input.redemptionId.toLowerCase();
     const seen = this.store.redemption(key);
     if (seen) return { ...seen, duplicate: true };
     if (this.now() >= deadline) return { ok: false, decision: 'hold', reason: 'requestExpired' };
-    let reason = this.reason();
+    const frost = input.category === 'frost';
+    if (frost && !this.closed && this.frost.blocked(input.redeemedAt, input.rewardId)) return this.refundFrost(key, input.user);
+    const reason = this.reason(frost);
     if (reason || epoch !== this.epoch) return { ok: false, decision: 'hold', reason: reason || 'stopped' };
     // Resolve a mode refund even if its scene also hides the OBS mirror.
     if (this.store.settings().guard) {
       const result = await this.guard(this.store.settings());
       if (this.now() >= deadline) return { ok: false, decision: 'hold', reason: 'requestExpired' };
-      if (epoch !== this.epoch || this.reason()) return { ok: false, decision: 'hold', reason: this.reason() || 'stopped' };
+      if (epoch !== this.epoch || this.reason(frost)) return { ok: false, decision: 'hold', reason: this.reason(frost) || 'stopped' };
       if (result.decision !== 'allow') {
         const reply = { ...result, ok: false };
         if (reply.decision === 'refund') this.store.remember(key, reply);
@@ -50,6 +54,12 @@ class Engine extends EventEmitter {
     let effect;
     // Never enqueue an allowed effect until the OBS mirror is ready.
     if (!this.ready()) return { ok: false, decision: 'hold', reason: 'obsNotReady' };
+    if (frost) {
+      if (this.frost.blocked(input.redeemedAt, input.rewardId)) return this.refundFrost(key, input.user);
+      const result = this.frost.add(key, input.user, input.rewardId);
+      this.changed();
+      return result;
+    }
     try { effect = choose(this.store.effects(), input.category, undefined, this.store.meta('lastEffect:' + input.category)); }
     catch { return { ok: false, decision: 'hold', reason: 'emptyCategory' }; }
     const item = { ...payload(effect, input.user, this.store.settings(), this.now()), requiresObs: true };
@@ -59,14 +69,26 @@ class Engine extends EventEmitter {
     this.enqueue(item);
     return result;
   }
+  // Record the decision before Twitch settlement so a retry cannot start a new cycle.
+  refundFrost(key, user) {
+    const result = { ok: false, decision: 'refund', effect: 'frost', reason: 'frostFull' };
+    this.store.remember(key, result);
+    this.store.log('refund', { effect: 'frost', reason: result.reason, user });
+    return result;
+  }
   enqueue(item) {
     this.queue.push(item);
     this.store.log('queued', { effect: item.id, user: item.user, eventId: item.eventId });
     this.pump(); this.changed();
   }
   test(id, delay = 10) {
-    const reason = this.reason();
+    const reason = this.reason(id === 'frost');
     if (reason) throw Error(reason);
+    if (id === 'frost') {
+      this.frost.add(null, 'TEST');
+      this.changed();
+      return;
+    }
     if (this.delayed) throw Error('testAlreadyScheduled');
     const effect = this.store.effects().find(e => e.id === id);
     if (!effect) throw Error('unknownEffect');
@@ -155,12 +177,15 @@ class Engine extends EventEmitter {
   }
   // Cancel only the refunded purchase, without disturbing other queued effects.
   cancel(eventId) {
+    if (!eventId) return;
+    this.frost.clear(eventId);
     this.queue = this.queue.filter(item => item.eventId !== eventId);
     if (!this.finish(eventId, 'canceled')) this.changed();
   }
   // Invalidate delayed work as well as the visible effect and entire queue.
   stop() {
     this.epoch++;
+    this.frost.clear();
     this.clearTimer(this.timer); this.timer = null;
     if (this.delayed) this.clearTimer(this.delayed.timer);
     this.delayed = null; this.queue = []; this.active = null;

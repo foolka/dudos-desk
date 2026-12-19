@@ -29,6 +29,7 @@ const editorUrl = pathToFileURL(path.join(__dirname, 'ui/index.html')).href;
 const effectUrl = pathToFileURL(path.join(__dirname, 'overlay/index.html')).href;
 let win, tray, store, engine, server, port, effectWindow, auth, twitch, recovery, sourceTimer, closing = false, shortcut = false;
 let captchaInput, controlsInput, quitReady = false;
+let frostWindow;
 
 function show() { if (win && !win.isDestroyed()) { win.show(); if (win.isMinimized()) win.restore(); win.focus(); } }
 function secretLoad() {
@@ -93,6 +94,36 @@ async function syncDesktop() {
   } catch { if (engine.active?.eventId === active.eventId) engine.finish(active.eventId, 'renderFailed'); }
 }
 
+// Keep frost independent of the regular queue and never take focus from games.
+async function syncFrost(layers) {
+  if (test || closing) return;
+  if (!layers.length) {
+    if (frostWindow && !frostWindow.isDestroyed()) frostWindow.destroy();
+    frostWindow = null;
+    return;
+  }
+  if (frostWindow && !frostWindow.isDestroyed()) {
+    if (!frostWindow.webContents.isLoading()) frostWindow.webContents.send('frost:state', layers);
+    return;
+  }
+  const display = screen.getAllDisplays().find(d => String(d.id) === store.settings().displayId) || screen.getPrimaryDisplay();
+  try {
+    const window = createDesktopWindow(BrowserWindow, display, false, path.join(__dirname, 'overlay/frost-preload.cjs'));
+    frostWindow = window;
+    const url = pathToFileURL(path.join(__dirname, 'overlay/frost.html')).href;
+    secureWindow(window, url);
+    await window.loadURL(url);
+    if (window.isDestroyed() || closing || window !== frostWindow) return;
+    window.webContents.send('frost:state', engine.frost.layers);
+    window.showInactive();
+  } catch {
+    if (!closing && engine.frost.layers === layers) {
+      store.log('renderFailed', { effect: 'frost' });
+      if (frostWindow && !frostWindow.isDestroyed()) frostWindow.destroy();
+    }
+  }
+}
+
 app.on('second-instance', show);
 app.whenReady().then(async () => {
   if (!primary) return;
@@ -124,7 +155,7 @@ app.whenReady().then(async () => {
   twitch = new Twitch({ auth, store, engine });
   recovery = new ObsRecovery({
     overlay: { url: () => `http://127.0.0.1:${port}/overlay#${store.meta('overlayKey')}`, view: () => ({ obsClients: server.connected() ? 1 : 0 }) },
-    engine: { playing: () => !!engine.active },
+    engine: { playing: () => !!engine.active || !!engine.frost.layers.length },
     store: { meta: (key, fallback) => store.meta(key) ?? fallback, log: message => store.log('obsRecovery', { reason: message }) },
     config: test ? null : privateLoad('obs-control.bin')
   });
@@ -140,7 +171,9 @@ app.whenReady().then(async () => {
   win.on('closed', () => { if (!closing) app.quit(); });
   win.webContents.session.setPermissionRequestHandler((_, __, cb) => cb(false));
   let lastEvent = null;
+  let lastFrost = null;
   engine.on('change', value => {
+    if (value.frost !== lastFrost) { lastFrost = value.frost; void syncFrost(value.frost); }
     const id = value.active?.eventId || null;
     if (id !== lastEvent) { lastEvent = id; void syncDesktop(); }
     else if (effectWindow && !effectWindow.isDestroyed()) effectWindow.webContents.send('effect:state', server.present(value.active));
@@ -283,6 +316,7 @@ app.on('before-quit', event => {
   clearInterval(sourceTimer); recovery?.close(); twitch?.close(); auth?.dispose();
   try { engine?.dispose(); } catch {}
   if (effectWindow && !effectWindow.isDestroyed()) effectWindow.destroy();
+  if (frostWindow && !frostWindow.isDestroyed()) frostWindow.destroy();
   server?.close(); tray?.destroy();
   void (controlsInput?.stop() || Promise.resolve()).finally(() => {
     try { store?.close(); } catch {}

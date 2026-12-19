@@ -1,10 +1,15 @@
 const { loadSdk } = require('./twitch-auth.cjs');
 const { refundText } = require('./refund-chat.cjs');
-const CATEGORIES = ['normal', 'strong'];
+const CATEGORIES = ['normal', 'strong', 'frost'];
 
 // Zero disables a Twitch limit; identifiers belong to the saved binding, not form input.
 function rewardFields(category, input = {}) {
   if (!CATEGORIES.includes(category)) throw Error('invalidValue');
+  if (category === 'frost') input = {
+    title: 'Заморозить экран', cost: 500, color: '#338AC8',
+    prompt: 'Иней на треть экрана на 30 секунд. Если уже замёрзли три участка, весь экран замёрзнет на 10 секунд, затем очистится. Покупки в эти 10 секунд вернутся баллами.',
+    ...input
+  };
   const title = String(input.title ?? (category === 'normal' ? 'Dudos' : 'Dudos Plus')).trim();
   const prompt = String(input.prompt ?? '').trim();
   if (!title || title.length > 45 || prompt.length > 200) throw Error('invalidValue');
@@ -164,7 +169,7 @@ class Twitch {
     if (this.store.purchase(key)) return Promise.resolve();
     const epoch = this.epoch;
     const run = (async () => {
-      const result = await this.engine.redeem({ category: reward.category, rewardId: reward.remoteId, redemptionId: event.id, user: event.user });
+      const result = await this.engine.redeem({ category: reward.category, rewardId: reward.remoteId, redemptionId: event.id, user: event.user, redeemedAt: event.redeemedAt });
       if (epoch !== this.epoch || !this.owns(reward)) return;
       if (!['accepted', 'refund'].includes(result.decision)) {
         this.recordWaiting(key, result.reason, event.user);
@@ -248,7 +253,7 @@ class Twitch {
         for (let page = 0; page < 10 && epoch === this.epoch; page++) {
           const result = await this.request('GET', 'channel_points/custom_rewards/redemptions', { reward_id: r.remoteId, status: 'UNFULFILLED', first: '50', sort: 'OLDEST', ...(after ? { after } : {}) });
           if (epoch !== this.epoch) return;
-          for (const e of result.data) await this.receive({ account: r.account, id: e.id, rewardId: r.remoteId, user: e.user_name, status: e.status });
+          for (const e of result.data) await this.receive({ account: r.account, id: e.id, rewardId: r.remoteId, user: e.user_name, status: e.status, redeemedAt: Date.parse(e.redeemed_at) });
           after = result.pagination?.cursor;
           if (after) this.backfill.set(r.remoteId, after);
           else this.backfill.delete(r.remoteId);
@@ -271,7 +276,7 @@ class Twitch {
       const sdk = await this.sdk(), authProvider = await this.auth.getProvider();
       if (epoch !== this.epoch) return;
       const listener = this.listener = new sdk.EventSubWsListener({ apiClient: new sdk.ApiClient({ authProvider }), logger: { minLevel: 'error' } });
-      listener.onChannelRedemptionAdd(this.account(), e => { if (epoch === this.epoch) void this.receive({ account: e.broadcasterId, id: e.id, rewardId: e.rewardId, user: e.userDisplayName, status: e.status }); });
+      listener.onChannelRedemptionAdd(this.account(), e => { if (epoch === this.epoch) void this.receive({ account: e.broadcasterId, id: e.id, rewardId: e.rewardId, user: e.userDisplayName, status: e.status, redeemedAt: e.redemptionDate?.getTime() }); });
       listener.onChannelRedemptionUpdate(this.account(), e => {
         if (epoch !== this.epoch) return;
         const key = e.broadcasterId + ':' + e.id, p = this.store.purchase(key);

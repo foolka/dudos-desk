@@ -4,7 +4,7 @@ const path = require('node:path');
 const { timingSafeEqual } = require('node:crypto');
 const { FILE, TYPES } = require('./fullscreen.cjs');
 const PORT = 18778;
-const OVERLAY_VERSION = '0.5.0';
+const OVERLAY_VERSION = '0.7.1';
 
 function equal(value, expected) {
   return typeof value === 'string' && Buffer.byteLength(value) === Buffer.byteLength(expected) && timingSafeEqual(Buffer.from(value), Buffer.from(expected));
@@ -49,7 +49,10 @@ function createServer({ store, engine, root, port = PORT }) {
         const stream = fs.createReadStream(file, { start, end });
         stream.on('error', () => res.destroy()); res.on('close', () => stream.destroy()); stream.pipe(res); return;
       }
-      if (req.method === 'GET' && ['/overlay', '/overlay.css', '/overlay.js', '/fullscreen-player.js', '/fullscreen.css'].includes(url.pathname)) {
+      if (req.method === 'GET' && ['/frost.webp', '/frost-cluster.webp', '/frost-frond.webp'].includes(url.pathname)) {
+        return reply(200, fs.readFileSync(path.join(root, 'overlay', url.pathname.slice(1))), 'image/webp');
+      }
+      if (req.method === 'GET' && ['/overlay', '/overlay.css', '/overlay.js', '/fullscreen-player.js', '/fullscreen.css', '/frost.js', '/frost.css'].includes(url.pathname)) {
         const name = url.pathname === '/overlay' ? 'index.html' : url.pathname.slice(1);
         const type = name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/html';
         return reply(200, fs.readFileSync(path.join(root, 'overlay', name)), type + '; charset=utf-8');
@@ -57,7 +60,7 @@ function createServer({ store, engine, root, port = PORT }) {
       if (req.method === 'GET' && url.pathname === '/api/state' && equal(bearer, store.meta('overlayKey'))) {
         if (url.searchParams.get('version') !== OVERLAY_VERSION) return reply(409, { error: 'reload', version: OVERLAY_VERSION });
         lastObs = Date.now();
-        return reply(200, { active: present(engine.active), now: Date.now(), version: OVERLAY_VERSION });
+        return reply(200, { active: present(engine.active), frost: engine.frost?.layers || [], now: Date.now(), version: OVERLAY_VERSION });
       }
       if (req.method === 'GET' && url.pathname === '/api/sound' && equal(bearer, store.meta('overlayKey'))) {
         const active = engine.active;

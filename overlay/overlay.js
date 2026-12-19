@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = '0.5.0';
+  const VERSION = '0.7.1';
   const stage = document.getElementById('stage');
   const desktop = !!window.dudosEffect;
   const preview = new URLSearchParams(location.search).has('preview');
@@ -219,8 +219,10 @@
         const response = await fetch('/api/state?version=' + VERSION, { headers: { Authorization: 'Bearer ' + key }, signal: AbortSignal.timeout(2000) });
         if (response.status === 409) { clear(); location.reload(); return; }
         if (!response.ok) throw Error('offline');
-        const data = await response.json(); lastSuccess = Date.now(); render(data.active);
-      } catch { if (Date.now() - lastSuccess > 3000) clear(); }
+        const data = await response.json(); lastSuccess = Date.now();
+        window.renderFrost(data.frost);
+        render(data.active);
+      } catch { if (Date.now() - lastSuccess > 3000) { clear(); window.renderFrost(); } }
       setTimeout(tick, 350);
     };
     void tick();

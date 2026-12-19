@@ -146,6 +146,8 @@ const messages = {
 };
 
 Object.assign(messages.ru, {
+	frost: 'Заморозить экран', frostFull: 'Полная заморозка', frostTest: 'Добавить иней сейчас',
+	frostHint: 'Участок на 30 секунд. Четвёртый при трёх активных заморозит весь экран на 10 секунд. В это время баллы возвращаются.',
 	invert_wasd: 'WASD наоборот', invert_mouse: 'Инверсия мыши',
 	invert_wasdDetail: 'W ↔ S и A ↔ D на физических клавишах. По умолчанию 20 секунд. Действует в активном окне; переключение окна снимает эффект. Игры с RAW Input или античитом могут не поддерживаться.',
 	invert_mouseDetail: 'Обе оси движения мыши наоборот на 20 секунд по умолчанию. Клики и колесо обычные. Переключение окна снимает эффект. RAW Input и античиты могут игнорировать инверсию.',
@@ -155,6 +157,8 @@ Object.assign(messages.ru, {
 	inputUnavailable: 'Перехват управления недоступен. Эффект остановлен.', inputSafetyUnavailable: 'Аварийная горячая клавиша недоступна: перехват управления не запускается.'
 });
 Object.assign(messages.uk, {
+	frost: 'Заморозити екран', frostFull: 'Повна заморозка', frostTest: 'Додати іній зараз',
+	frostHint: 'Ділянка на 30 секунд. Четверта за трьох активних заморозить увесь екран на 10 секунд. У цей час бали повертаються.',
 	invert_wasd: 'WASD навпаки', invert_mouse: 'Інверсія миші',
 	invert_wasdDetail: 'W ↔ S та A ↔ D на фізичних клавішах. Типово 20 секунд. Діє в активному вікні; перемикання вікна знімає ефект. Ігри з RAW Input або античитом можуть не підтримуватися.',
 	invert_mouseDetail: 'Обидві осі руху миші навпаки, типово на 20 секунд. Кліки та колесо звичайні. Перемикання вікна знімає ефект. RAW Input та античити можуть ігнорувати інверсію.',
@@ -164,6 +168,8 @@ Object.assign(messages.uk, {
 	inputUnavailable: 'Перехоплення керування недоступне. Ефект зупинено.', inputSafetyUnavailable: 'Аварійна гаряча клавіша недоступна: перехоплення не запускається.'
 });
 Object.assign(messages.en, {
+	frost: 'Freeze screen', frostFull: 'Full freeze', frostTest: 'Add frost now',
+	frostHint: 'Each patch lasts 30 seconds. A fourth while three are active freezes the entire screen for 10 seconds. Purchases during that time are refunded.',
 	invert_wasd: 'Reversed WASD', invert_mouse: 'Inverted mouse',
 	invert_wasdDetail: 'Physical W ↔ S and A ↔ D, 20 seconds by default. Applies to the foreground window; switching windows ends the effect. Games with RAW Input or anti-cheat may not support it.',
 	invert_mouseDetail: 'Reverse both mouse movement axes, 20 seconds by default. Buttons and wheel stay normal. Switching windows ends the effect. RAW Input and anti-cheat may ignore the inversion.',

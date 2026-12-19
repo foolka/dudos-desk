@@ -128,6 +128,13 @@ function renderRewards() {
     <div class="b-rewards__list">${state.twitch.rewards.map(saved => {
       const r = rewardDrafts[saved.category] || saved;
       return `<form data-reward-form="${r.category}" class="b-rewards__item"><div class="b-editor__heading"><h2>${esc(t(r.category))}</h2><span class="b-muted">${esc(t(saved.remoteId ? 'linked' : 'draftReward'))}</span></div>
+				${r.category === 'frost' ? `
+					<div class="b-inline">
+						${button('frostTest', 'frostTest', 'snowflake')}
+						<span class="b-muted js-frost-status" aria-live="polite"></span>
+						${help('frostHint')}
+					</div>
+				` : ''}
         ${rewardInput(r, 'title', 'rewardTitle', 'text', 'maxlength="45" required')}
         ${rewardInput(r, 'prompt', 'rewardPrompt', 'text', 'maxlength="200"')}
         <div class="b-form__row">${rewardInput(r, 'cost', 'rewardCost', 'number', 'min="1" max="1000000000" required')}${rewardInput(r, 'color', 'rewardColor', 'color')}</div>
@@ -160,8 +167,17 @@ function updateStatus() {
     if (label) label.textContent = remote ? `${t('twitchState')}: ${t(!remote.enabled ? 'off' : remote.paused ? 'paused' : remote.inStock === false ? 'rewardOutOfStock' : remote.cooldownUntil && Date.parse(remote.cooldownUntil) > Date.now() ? 'rewardCooldown' : 'ready')}` : '';
   }
   const r = state.runtime;
+  const ice = r.frost || [];
+  if ($('.js-frost-status')) {
+    $('.js-frost-status').textContent = ice[0]?.full ? t('frostFull') : ice.length + ' / 3';
+    $('[data-action="frostTest"]').disabled = !!ice[0]?.full || r.paused;
+  }
   const waitingForObs = state.waitForObs && !state.obsConnected;
   if ($('#runtime')) $('#runtime').textContent = r.delayed ? `${t('delayed')} ${Math.max(0, Math.ceil((r.delayed.at - Date.now()) / 1000))} ${t('seconds')}` : r.paused ? t('paused') : r.active ? `${t('active')}: ${t(r.active.id)} · ${r.queue.length}` : `${t(waitingForObs ? 'obsNotReady' : 'ready')} · ${t('queued')}: ${r.queue.length}`;
+  if ($('#runtime') && ice.length && !r.delayed && !r.paused && !r.active) {
+    const remaining = Math.max(0, Math.ceil((ice[0].endsAt - Date.now()) / 1000));
+    $('#runtime').textContent = ice[0].full ? t('frostFull') + ' · ' + remaining + ' ' + t('seconds') : t('frost') + ' · ' + ice.length + '/3';
+  }
   if ($('#obs-status')) { $('#obs-status').textContent = t(state.obsConnected ? 'connected' : 'disconnected'); $('#obs-status').className = state.obsConnected ? 'b-status is-connected' : 'b-status'; }
   if ($('#obs-recovery-status')) $('#obs-recovery-status').textContent = state.settings.language === 'ru' ? state.obsRecovery.status : t(state.obsRecovery.connected ? 'connected' : state.obsRecovery.enabled ? 'obsWaiting' : 'obsDisabled');
   if ($('#obs-auto')) $('#obs-auto').checked = state.obsRecovery.enabled;
@@ -289,6 +305,7 @@ document.addEventListener('click', async event => {
       finally { $('#refund-dialog').close(); target.disabled = false; state = await call('state'); updateHistory(); }
     }
     else if (action === 'stop') { await call('stop'); state = await call('state'); updateStatus(); }
+    else if (action === 'frostTest') { await call('test', 'frost'); state = await call('state'); updateStatus(); }
     else if (action === 'replay') preview();
     else if (action === 'test') { if (dirty) return toast(t('saveFirst')); await call('test', selected); state = await call('state'); updateStatus(); }
     else if (action === 'sound') { const name = await call('sound', selected); if (name) { draft.sound = name; dirty = true; renderEffect(); paintIcons(); } }
