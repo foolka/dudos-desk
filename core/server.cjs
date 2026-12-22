@@ -4,7 +4,7 @@ const path = require('node:path');
 const { timingSafeEqual } = require('node:crypto');
 const { FILE, TYPES } = require('./fullscreen.cjs');
 const PORT = 18778;
-const OVERLAY_VERSION = '0.7.1';
+const OVERLAY_VERSION = '0.8.0';
 
 function equal(value, expected) {
   return typeof value === 'string' && Buffer.byteLength(value) === Buffer.byteLength(expected) && timingSafeEqual(Buffer.from(value), Buffer.from(expected));
@@ -13,6 +13,14 @@ function equal(value, expected) {
 // OBS is read-only; redemptions arrive exclusively from authenticated Twitch.
 function createServer({ store, engine, root, port = PORT }) {
   let lastObs = 0;
+  const listeners = new Set();
+  let revision = 0;
+  // One bounded, authenticated wait per client. Changes wake all mirrors immediately.
+  function changed() {
+    revision++;
+    for (const wake of listeners) wake();
+  }
+  engine.on?.('change', changed);
   const mediaUrl = name => `http://127.0.0.1:${server.address().port}/media/${name}?key=${store.meta('overlayKey')}`;
   const present = active => active?.kind === 'fullscreen' ? { ...active, mediaUrl: mediaUrl(active.file), soundUrl: active.sound ? mediaUrl(active.sound) : '' } : active;
   const server = http.createServer(async (req, res) => {
@@ -49,8 +57,16 @@ function createServer({ store, engine, root, port = PORT }) {
         const stream = fs.createReadStream(file, { start, end });
         stream.on('error', () => res.destroy()); res.on('close', () => stream.destroy()); stream.pipe(res); return;
       }
-      if (req.method === 'GET' && ['/frost.webp', '/frost-cluster.webp', '/frost-frond.webp'].includes(url.pathname)) {
-        return reply(200, fs.readFileSync(path.join(root, 'overlay', url.pathname.slice(1))), 'image/webp');
+      if (req.method === 'GET' && ['/garland.webp', '/snow.webp', '/snowflake.webp', '/ornament.webp',
+        '/frost.webp', '/frost-cluster.webp', '/frost-frond.webp'].includes(url.pathname)) {
+        const stream = fs.createReadStream(path.join(root, 'overlay', url.pathname.slice(1)));
+        res.setHeader('Content-Type', 'image/webp');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'private, max-age=3600');
+        stream.on('error', () => res.headersSent ? res.destroy() : reply(404, {}));
+        res.on('close', () => stream.destroy());
+        stream.pipe(res);
+        return;
       }
       if (req.method === 'GET' && ['/overlay', '/overlay.css', '/overlay.js', '/fullscreen-player.js', '/fullscreen.css', '/frost.js', '/frost.css'].includes(url.pathname)) {
         const name = url.pathname === '/overlay' ? 'index.html' : url.pathname.slice(1);
@@ -60,7 +76,21 @@ function createServer({ store, engine, root, port = PORT }) {
       if (req.method === 'GET' && url.pathname === '/api/state' && equal(bearer, store.meta('overlayKey'))) {
         if (url.searchParams.get('version') !== OVERLAY_VERSION) return reply(409, { error: 'reload', version: OVERLAY_VERSION });
         lastObs = Date.now();
-        return reply(200, { active: present(engine.active), frost: engine.frost?.layers || [], now: Date.now(), version: OVERLAY_VERSION });
+        const snapshot = () => reply(200, { active: present(engine.active), frost: engine.frost?.layers || [], now: Date.now(), version: OVERLAY_VERSION, revision });
+        if (!engine.on || url.searchParams.get('since') !== String(revision) || listeners.size >= 16) return snapshot();
+        const timer = setTimeout(wake, 1500);
+        function detach() {
+          clearTimeout(timer);
+          listeners.delete(wake);
+          res.off('close', detach);
+        }
+        function wake() {
+          detach();
+          snapshot();
+        }
+        listeners.add(wake);
+        res.once('close', detach);
+        return;
       }
       if (req.method === 'GET' && url.pathname === '/api/sound' && equal(bearer, store.meta('overlayKey'))) {
         const active = engine.active;
@@ -81,7 +111,7 @@ function createServer({ store, engine, root, port = PORT }) {
     mediaUrl,
     listen: () => new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', () => { server.off('error', reject); resolve(server.address().port); }); }),
     connected: () => lastObs > Date.now() - 3500,
-    close: () => { server.closeAllConnections(); server.close(); }
+    close: () => { engine.off?.('change', changed); server.closeAllConnections(); server.close(); }
   };
 }
 module.exports = { createServer, PORT, equal, OVERLAY_VERSION };

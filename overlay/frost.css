@@ -3,48 +3,15 @@
 	inset: 0;
 	pointer-events: none;
 	overflow: hidden;
-	opacity: .78;
-}
-
-.b-frost:has(.is-frozen) {
-	opacity: .86;
 }
 
 .b-frost__ice {
-	position: absolute;
-	inset: 0;
-	overflow: hidden;
+	display: block;
+	width: 100%;
+	height: 100%;
+	opacity: .78;
 }
 
-.b-frost__spray {
-	position: absolute;
-}
-
-.b-frost__ice.is-frozen::before,
-.b-frost__ice.is-frozen::after {
-	content: "";
-	position: absolute;
-	inset: 0 50% 0 0;
-	z-index: -1;
-	background: url("frost.webp") center / cover no-repeat;
-}
-
-.b-frost__ice.is-frozen::after {
-	inset: 0 0 0 50%;
-	transform: scaleX(-1);
-}
-
-@media screen and (prefers-reduced-motion: no-preference) {
-	.b-frost__ice.is-forming {
-		animation: frost-in .55s ease-out both;
-	}
-}
-
-@keyframes frost-in {
-	from {
-		opacity: 0;
-	}
-	to {
-		opacity: 1;
-	}
+.b-frost__ice.is-frozen {
+	opacity: .86;
 }

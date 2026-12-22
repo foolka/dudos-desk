@@ -23,18 +23,28 @@ const path = require('node:path');
         try {
           await frost.loadFile(path.join(app.getAppPath(), 'overlay/frost.html'));
           assert.deepEqual(frost.getContentBounds(), display.bounds);
+          await frost.webContents.executeJavaScript(`{
+            window.painted = new Set();
+            const proto = CanvasRenderingContext2D.prototype;
+            const original = proto.drawImage;
+            proto.drawImage = function(source, ...args) {
+              original.call(this, source, ...args);
+              if (source.naturalWidth >= 1080) window.painted.add(source.src);
+            };
+            void 0;
+          }`);
           frost.webContents.send('frost:state', [{ eventId: 'test', layout: 2613, full: true, endsAt: Date.now() + 10000 }]);
           const detail = await frost.webContents.executeJavaScript(`(async () => {
-            const image = new Image();
-            image.src = 'frost.webp';
-            await Promise.all([image, ...document.images].map(img => img.decode()));
-            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-            const sprays = [...document.querySelectorAll('.b-frost__spray')];
-            return { assets: new Set(sprays.map(el => el.src)).size,
-              sharp: sprays.every(el => el.naturalWidth >= el.width && el.naturalHeight >= el.height) };
+            const until = Date.now() + 4000;
+            while (!document.querySelector('.b-frost__ice[data-count="1"]') && Date.now() < until)
+              await new Promise(resolve => setTimeout(resolve, 30));
+            const canvas = document.querySelector('.b-frost__ice');
+            return { widthPx: canvas.width, heightPx: canvas.height, assets: window.painted.size,
+              layers: document.querySelectorAll('canvas').length };
           })()`);
-          assert.equal(detail.assets, 2);
-          if (display.bounds.width <= 2560 && display.bounds.height <= 1440) assert.ok(detail.sharp);
+          assert.equal(detail.assets, 3);
+          assert.equal(detail.layers, 1);
+          assert.ok(detail.widthPx <= 1920 && detail.heightPx <= 1080);
           // Image decoding can finish before a hidden compositor submits its first nonempty frame.
           const deadline = Date.now() + 3000;
           let data, width, height, frames = 0;

@@ -7,7 +7,7 @@ function rewardFields(category, input = {}) {
   if (!CATEGORIES.includes(category)) throw Error('invalidValue');
   if (category === 'frost') input = {
     title: 'Заморозить экран', cost: 500, color: '#338AC8',
-    prompt: 'Иней на треть экрана на 30 секунд. Если уже замёрзли три участка, весь экран замёрзнет на 10 секунд, затем очистится. Покупки в эти 10 секунд вернутся баллами.',
+    prompt: 'Круг инея примерно на 20% экрана на 30 секунд. Если уже замёрзли три участка, весь экран замёрзнет на 10 секунд, затем очистится. Покупки в эти 10 секунд вернутся баллами.',
     ...input
   };
   const title = String(input.title ?? (category === 'normal' ? 'Dudos' : 'Dudos Plus')).trim();

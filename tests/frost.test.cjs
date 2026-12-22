@@ -21,6 +21,62 @@ function setup(t, options = {}) {
   return { engine, store, purchase, rewardId };
 }
 
+test('video defers ice without consuming its timer; queue IDs survive cancellation', async t => {
+  const { engine, purchase } = setup(t);
+  engine.enqueue({ id: 'clip', eventId: 'clip', kind: 'fullscreen' });
+  const order = purchase();
+  const first = await engine.redeem(order);
+  const second = await engine.redeem(purchase());
+  assert.ok((await engine.redeem(order)).duplicate);
+  assert.equal(engine.frost.layers.length, 0);
+  engine.cancel(first.eventId);
+  t.mock.timers.tick(6000);
+  engine.finish('clip');
+  const [layer] = engine.frost.layers;
+  assert.equal(layer.eventId, second.eventId);
+  assert.equal(layer.endsAt - Date.now(), 30000);
+  engine.enqueue({ id: 'next', eventId: 'next', kind: 'fullscreen' });
+  assert.equal(engine.active, null);
+  t.mock.timers.tick(30000);
+  assert.equal(engine.active.eventId, 'next');
+});
+
+test('four deferred frost purchases preserve the full freeze rule; fifth is refunded', async t => {
+  const { engine, purchase } = setup(t);
+  engine.enqueue({ id: 'clip', eventId: 'clip', kind: 'fullscreen' });
+  const rows = await Promise.all(Array.from({ length: 5 }, () => engine.redeem(purchase())));
+  assert.deepEqual(rows.map(r => r.decision), ['accepted', 'accepted', 'accepted', 'accepted', 'refund']);
+  engine.finish('clip');
+  assert.equal(engine.frost.layers[0].full, true);
+  assert.equal(engine.frost.layers[0].eventId, rows[3].eventId);
+  engine.stop();
+  assert.deepEqual(engine.queue, []);
+  assert.deepEqual(engine.frost.layers, []);
+});
+
+test('high pressure keeps the effect; sustained critical pressure refunds instead of starting', async t => {
+  let level = 'lite';
+  const { engine, purchase, store } = setup(t, { load: () => level });
+  const order = purchase();
+  await engine.redeem(order);
+  assert.equal(engine.frost.layers[0].lite, true);
+  engine.enqueue({ id: 'error_flood', eventId: 'fake', duration: 5, errorCount: 42 });
+  assert.equal(engine.active.errorCount, 42);
+  assert.equal(engine.active.lite, true);
+  level = 'critical';
+  const denied = purchase();
+  assert.equal((await engine.redeem(denied)).decision, 'refund');
+  assert.equal((await engine.redeem(denied)).duplicate, true);
+  assert.equal(engine.frost.layers.length, 1);
+  assert.equal(store.history().filter(row => row.data.reason === 'systemBusy').length, 1);
+  engine.enqueue({ id: 'clip', eventId: 'clip', kind: 'fullscreen' });
+  t.mock.timers.tick(31000);
+  assert.equal(engine.active, null);
+  level = 'normal';
+  engine.pump();
+  assert.equal(engine.active.eventId, 'clip');
+});
+
 test('frost is separate from roulette and each third keeps its own deadline', async t => {
   const { store, engine, purchase } = setup(t);
   const normal = await engine.redeem({ ...purchase(), category: 'normal' });

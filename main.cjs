@@ -15,8 +15,11 @@ const { CaptchaInput } = require('./core/captcha-input.cjs');
 const { ControlsInput } = require('./core/controls-input.cjs');
 const { INPUT_EFFECTS } = require('./core/model.cjs');
 const { createDesktopWindow } = require('./core/desktop-window.cjs');
+const { PassiveLayer } = require('./core/passive-layer.cjs');
+const { LoadMonitor } = require('./core/load-monitor.cjs');
 const { normalizeMedia, copyMedia } = require('./core/fullscreen.cjs');
 const test = process.argv.includes('--test-mode');
+const hiddenLayerTest = test && process.argv.includes('--hidden-layer-test');
 const startTray = process.argv.includes('--start-tray');
 let startupError;
 try { app.setPath('userData', selectProfile(path.join(app.getPath('appData'), 'DudosDesk'), test, process.env.DUDOS_DESK_TEST_DATA)); }
@@ -29,7 +32,13 @@ const editorUrl = pathToFileURL(path.join(__dirname, 'ui/index.html')).href;
 const effectUrl = pathToFileURL(path.join(__dirname, 'overlay/index.html')).href;
 let win, tray, store, engine, server, port, effectWindow, auth, twitch, recovery, sourceTimer, closing = false, shortcut = false;
 let captchaInput, controlsInput, quitReady = false;
-let frostWindow;
+let passive, monitor;
+
+// Always use the streamer's selected monitor, including negative screen coordinates.
+function targetDisplay() {
+  const id = store.settings().displayId;
+  return screen.getAllDisplays().find(d => String(d.id) === id) || screen.getPrimaryDisplay();
+}
 
 function show() { if (win && !win.isDestroyed()) { win.show(); if (win.isMinimized()) win.restore(); win.focus(); } }
 function secretLoad() {
@@ -49,19 +58,29 @@ function privateLoad(name) {
   return JSON.parse(safeStorage.decryptString(fs.readFileSync(file)));
 }
 function theme() { nativeTheme.themeSource = store.settings().theme; win?.setBackgroundColor(store.settings().theme === 'dark' ? '#191e21' : '#f4f7f8'); }
-function state() {
-  return { version: app.getVersion(), effects: store.effects(), settings: store.settings(), runtime: engine.view(),
-    overlayUrl: `http://127.0.0.1:${port}/overlay#${store.meta('overlayKey')}`, obsConnected: server.connected(), history: store.history(), purchases: twitch.purchases(),
+// Status updates never need display enumeration or the complete media library.
+function state(input) {
+  const status = { runtime: engine.view(), obsConnected: server.connected(), auth: auth.view(),
+    twitch: twitch.view(), obsRecovery: recovery.view() };
+  const version = store.activityVersion + ':' + twitch.account();
+  if (input?.activityVersion !== version) {
+    Object.assign(status, { activityVersion: version, history: store.history(), purchases: twitch.purchases() });
+  }
+  if (input?.statusOnly) return status;
+  const effects = store.effects();
+  return { ...status, version: app.getVersion(), effects, settings: store.settings(),
+    awake: (test && !hiddenLayerTest) || (win.isVisible() && !win.isMinimized()),
+    overlayUrl: `http://127.0.0.1:${port}/overlay#${store.meta('overlayKey')}`,
     displays: screen.getAllDisplays().map((d, i) => ({ id: String(d.id), label: d.label || `Display ${i + 1}`, width: d.size.width, height: d.size.height })),
-    hasPassword: fs.existsSync(path.join(profile, 'obs.bin')), auth: auth.view(), twitch: twitch.view(), obsRecovery: recovery.view(), waitForObs: store.meta('waitForObs') !== false, profile, shortcut, test,
-    mediaUrls: Object.fromEntries(store.effects().filter(e => e.kind === 'fullscreen').map(e => [e.id, { mediaUrl: server.mediaUrl(e.file), soundUrl: e.sound ? server.mediaUrl(e.sound) : '' }])) };
+    hasPassword: fs.existsSync(path.join(profile, 'obs.bin')), waitForObs: store.meta('waitForObs') !== false, profile, shortcut, test,
+    mediaUrls: Object.fromEntries(effects.filter(e => e.kind === 'fullscreen').map(e => [e.id, { mediaUrl: server.mediaUrl(e.file), soundUrl: e.sound ? server.mediaUrl(e.sound) : '' }])) };
 }
 function secureWindow(window, url) {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event, target) => { if (target !== url) event.preventDefault(); });
 }
 
-// Passive windows do not request focus; captchas intentionally receive input.
+// Captchas keep a separate, disposable focusable window. Passive effects cannot take focus.
 async function syncDesktop() {
   if (test || closing) return;
   const active = engine.active;
@@ -73,56 +92,28 @@ async function syncDesktop() {
     if (!shortcut) { store.log('inputWarning', { effect: active.id, reason: 'inputSafetyUnavailable' }); engine.finish(active.eventId, 'inputUnavailable'); return; }
     void controlsInput.start(active);
   }
-  const interactive = active.id.endsWith('captcha');
-  const display = screen.getAllDisplays().find(d => String(d.id) === store.settings().displayId) || screen.getPrimaryDisplay();
-  const window = createDesktopWindow(BrowserWindow, display, interactive, path.join(__dirname, 'effect-preload.cjs'));
+  if (!active.id.endsWith('captcha')) return;
+  const window = createDesktopWindow(BrowserWindow, targetDisplay(), true, path.join(__dirname, 'effect-preload.cjs'));
   effectWindow = window;
   secureWindow(window, effectUrl);
   window.once('closed', () => {
     captchaInput?.stop(active.eventId);
-    void controlsInput?.stop(active.eventId);
-    if (!closing && INPUT_EFFECTS.includes(active.id) && engine.active?.eventId === active.eventId) engine.finish(active.eventId, 'renderFailed');
+    if (!closing && engine.active?.eventId === active.eventId) engine.finish(active.eventId, 'renderFailed');
   });
   window.on('blur', () => captchaInput?.stop(active.eventId));
+  window.on('focus', () => {
+    if (window.captchaReady && !window.isDestroyed() && engine.active?.eventId === active.eventId)
+      window.webContents.send('effect:focus');
+  });
   window.webContents.once('render-process-gone', () => { if (engine.active?.eventId === active.eventId) engine.finish(active.eventId, 'renderFailed'); });
   window.once('unresponsive', () => { if (engine.active?.eventId === active.eventId) engine.finish(active.eventId, 'renderFailed'); });
   try {
     await window.loadURL(effectUrl);
     if (window.isDestroyed()) return;
     if (engine.active?.eventId !== active.eventId || closing) { window.destroy(); return; }
-    if (!interactive) window.showInactive();
   } catch { if (engine.active?.eventId === active.eventId) engine.finish(active.eventId, 'renderFailed'); }
 }
 
-// Keep frost independent of the regular queue and never take focus from games.
-async function syncFrost(layers) {
-  if (test || closing) return;
-  if (!layers.length) {
-    if (frostWindow && !frostWindow.isDestroyed()) frostWindow.destroy();
-    frostWindow = null;
-    return;
-  }
-  if (frostWindow && !frostWindow.isDestroyed()) {
-    if (!frostWindow.webContents.isLoading()) frostWindow.webContents.send('frost:state', layers);
-    return;
-  }
-  const display = screen.getAllDisplays().find(d => String(d.id) === store.settings().displayId) || screen.getPrimaryDisplay();
-  try {
-    const window = createDesktopWindow(BrowserWindow, display, false, path.join(__dirname, 'overlay/frost-preload.cjs'));
-    frostWindow = window;
-    const url = pathToFileURL(path.join(__dirname, 'overlay/frost.html')).href;
-    secureWindow(window, url);
-    await window.loadURL(url);
-    if (window.isDestroyed() || closing || window !== frostWindow) return;
-    window.webContents.send('frost:state', engine.frost.layers);
-    window.showInactive();
-  } catch {
-    if (!closing && engine.frost.layers === layers) {
-      store.log('renderFailed', { effect: 'frost' });
-      if (frostWindow && !frostWindow.isDestroyed()) frostWindow.destroy();
-    }
-  }
-}
 
 app.on('second-instance', show);
 app.whenReady().then(async () => {
@@ -133,7 +124,11 @@ app.whenReady().then(async () => {
     file: path.join(app.isPackaged ? process.resourcesPath : __dirname, 'native/CaptchaInput.exe'),
     report: reason => store.log('captchaInputWarning', { reason })
   });
-  engine = new Engine(store, { guard: settings => sourceGuard(settings, secretLoad()), ready: () => store.meta('waitForObs') === false || !!server?.connected() });
+  engine = new Engine(store, {
+    guard: settings => sourceGuard(settings, secretLoad()),
+    ready: () => store.meta('waitForObs') === false || !!server?.connected(),
+    load: () => monitor?.level() || 'normal'
+  });
   controlsInput = new ControlsInput({
     file: path.join(app.isPackaged ? process.resourcesPath : __dirname, 'native/ControlsInput.exe'),
     ready: eventId => { if (engine.active?.eventId === eventId) store.log('inputReady', { effect: engine.active.id, user: engine.active.user, eventId }); },
@@ -152,7 +147,11 @@ app.whenReady().then(async () => {
   server = createServer({ store, engine, root: __dirname, port: test ? 0 : PORT });
   port = await server.listen();
   auth = new TwitchAuth({ saved: privateLoad('auth.bin'), pending: privateLoad('pending-auth.bin'), save: value => privateSave('auth.bin', value), savePending: value => privateSave('pending-auth.bin', value) });
-  twitch = new Twitch({ auth, store, engine });
+  // Coalesce bursts without waking the editor in the tray.
+  const notifyPanel = () => {
+    if (!closing && win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) win.webContents.send('desk:panel', true);
+  };
+  twitch = new Twitch({ auth, store, engine, changed: notifyPanel });
   recovery = new ObsRecovery({
     overlay: { url: () => `http://127.0.0.1:${port}/overlay#${store.meta('overlayKey')}`, view: () => ({ obsClients: server.connected() ? 1 : 0 }) },
     engine: { playing: () => !!engine.active || !!engine.frost.layers.length },
@@ -161,22 +160,49 @@ app.whenReady().then(async () => {
   });
   auth.on('authorized', () => { if (!test) { engine.stop(); void twitch.connect(); } });
   auth.on('expired', () => twitch.stop());
-  sourceTimer = setInterval(() => engine.pump(), 500); sourceTimer.unref();
+  if (!test || hiddenLayerTest) {
+    passive = new PassiveLayer({
+      BrowserWindow, display: targetDisplay, url: effectUrl, secure: secureWindow,
+      preload: path.join(__dirname, 'effect-preload.cjs'),
+      reveal: test ? window => { window.testPaints = (window.testPaints || 0) + 1; } : undefined,
+      failed: id => {
+        if (closing) return;
+        store.log('renderFailed', { effect: id ? engine.active?.id : 'frost' });
+        if (id) engine.finish(id, 'renderFailed');
+      }
+    });
+    ipcMain.on('effect:painted', (event, serial) => {
+      if (!closing && event.senderFrame?.url === effectUrl) passive.painted(event.sender, serial);
+    });
+    monitor = new LoadMonitor(profile, () => recovery.socket);
+    monitor.start();
+  }
+  sourceTimer = setInterval(() => {
+    engine.pump();
+    passive?.maintain(server.connected());
+  }, 500);
+  sourceTimer.unref();
   if (!test) { recovery.start(); auth.resume(); if (auth.saved) void twitch.connect(); }
   win = new BrowserWindow({ width: 1280, height: 860, minWidth: 900, minHeight: 680, title: 'Dudos Desk', show: false,
     icon: path.join(__dirname, 'assets/icon.ico'), autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true } });
   secureWindow(win, editorUrl);
+  for (const event of ['show', 'restore']) win.on(event, () => win.webContents.send('desk:panel', true));
+  for (const event of ['hide', 'minimize']) win.on(event, () => win.webContents.send('desk:panel', false));
   require('./core/taskbar.cjs').attachTaskbar({ app, shell, ipcMain, win, test, name: 'Dudos Desk', appId: 'com.fermionaplay.dudosdesk' });
   win.on('closed', () => { if (!closing) app.quit(); });
   win.webContents.session.setPermissionRequestHandler((_, __, cb) => cb(false));
   let lastEvent = null;
-  let lastFrost = null;
   engine.on('change', value => {
-    if (value.frost !== lastFrost) { lastFrost = value.frost; void syncFrost(value.frost); }
+    notifyPanel();
+    if (closing) return;
+    monitor?.track(value);
     const id = value.active?.eventId || null;
     if (id !== lastEvent) { lastEvent = id; void syncDesktop(); }
     else if (effectWindow && !effectWindow.isDestroyed()) effectWindow.webContents.send('effect:state', server.present(value.active));
+    if (id !== (engine.active?.eventId || null) || !passive) return;
+    const visual = value.active?.id.endsWith('captcha') ? null : server.present(value.active);
+    passive.update(visual, value.frost);
   });
   const actions = {
     state,
@@ -283,7 +309,9 @@ app.whenReady().then(async () => {
     }
   };
   for (const [name, fn] of Object.entries(effectActions)) ipcMain.handle('effect:' + name, (event, input) => {
-    if (closing || !effectWindow || effectWindow.isDestroyed() || event.sender !== effectWindow.webContents || event.senderFrame !== effectWindow.webContents.mainFrame || event.senderFrame.url !== effectUrl) throw Error('untrustedFrame');
+    const owner = passive?.window && !passive.window.isDestroyed() && passive.window.webContents === event.sender && ['mediaReady', 'mediaFailed', 'sound'].includes(name)
+      ? passive.window : effectWindow;
+    if (closing || !owner || owner.isDestroyed() || event.sender !== owner.webContents || event.senderFrame !== owner.webContents.mainFrame || event.senderFrame.url !== effectUrl) throw Error('untrustedFrame');
     return fn(input);
   });
   tray = new Tray(path.join(__dirname, 'assets/icon.png'));
@@ -316,9 +344,9 @@ app.on('before-quit', event => {
   clearInterval(sourceTimer); recovery?.close(); twitch?.close(); auth?.dispose();
   try { engine?.dispose(); } catch {}
   if (effectWindow && !effectWindow.isDestroyed()) effectWindow.destroy();
-  if (frostWindow && !frostWindow.isDestroyed()) frostWindow.destroy();
+  passive?.destroy();
   server?.close(); tray?.destroy();
-  void (controlsInput?.stop() || Promise.resolve()).finally(() => {
+  void Promise.allSettled([controlsInput?.stop(), monitor?.close()]).finally(() => {
     try { store?.close(); } catch {}
     quitReady = true; app.quit();
   });

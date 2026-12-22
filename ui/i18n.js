@@ -14,7 +14,7 @@ const messages = {
     bsod: 'Синий экран', error_flood: 'Куча ошибок', vignette: 'Виньетка', text_captcha: 'Текстовая капча', arrow_captcha: 'Капча со стрелками',
     bsodDetail: 'Шуточный синий экран на весь монитор.', error_floodDetail: 'Каскад окон с вымышленными ошибками.', vignetteDetail: 'Затемнение с небольшим видимым участком игры.', text_captchaDetail: 'Код, который нужно ввести с клавиатуры.', arrow_captchaDetail: 'Последовательность стрелок для ввода с клавиатуры.',
     focusTitle: 'Важно: эффект может сбить фокус игры или капчи',
-    focusBody: 'Капчи сразу запрашивают фокус и блокируют мышь максимум на 5 секунд. Клавиатура работает; Esc или Ctrl + Shift + F12 останавливает эффект. Некоторые игры могут свернуться или перестать принимать управление. До эфира проверь эффекты в своей игре. При необходимости верни фокус вручную.',
+    focusBody: 'Капчи сразу запрашивают фокус и блокируют мышь максимум на 5 секунд. Клавиатура работает; Ctrl + Shift + F12 останавливает эффект. Некоторые игры могут свернуться или перестать принимать управление. До эфира проверь эффекты в своей игре. При необходимости верни фокус вручную.',
     acknowledge: 'Я прочитал предупреждение и проверю эффекты до эфира',
     pause: 'Пауза', resume: 'Продолжить', stop: 'Стоп', tray: 'В трей', theme: 'Сменить тему', language: 'Язык',
     ready: 'Готов', paused: 'На паузе', queued: 'В очереди', active: 'Активно', delayed: 'Тест через', seconds: 'с',
@@ -41,7 +41,7 @@ const messages = {
     allow: 'Режим разрешён', refund: 'Будет возврат баллов', hold: 'Покупка ожидает повторной проверки',
     profile: 'Профиль', openProfile: 'Открыть папку', backup: 'Резервная копия', backupDone: 'Резервная копия создана', emptyHistory: 'Пока нет событий', when: 'Время', event: 'Событие', viewer: 'Зритель',
     started: 'Запущено', solved: 'Капча решена', stopped: 'Остановлено', finished: 'Завершено', renderFailed: 'Ошибка окна эффекта', startupFailed: 'Ошибка запуска',
-    emergency: 'Аварийная остановка: Ctrl + Shift + F12. В капче также работает Esc.', shortcutMissing: 'Горячая клавиша занята. Используй «Стоп» в окне или меню трея.',
+    emergency: 'Аварийная остановка: Ctrl + Shift + F12.', shortcutMissing: 'Горячая клавиша занята. Используй «Стоп» в окне или меню трея.',
     guide: 'Инструкция', copyright: 'Локальные шуточные помехи. Без сетевых атак.',
     invalidValue: 'Проверь значения полей.', invalidSources: 'Проверь список источников.', pcSourceRequired: 'Укажи хотя бы один игровой источник ПК.', invalidSound: 'Выбери аудиофайл до 20 МБ: WAV, MP3, OGG, FLAC или M4A.',
     acknowledgeFirst: 'Сначала подтверди предупреждение о фокусе.', testAlreadyScheduled: 'Тест уже запланирован. Отмени его кнопкой «Стоп».', emptyCategory: 'В этой категории нет включённых эффектов с ненулевым весом.', queueFull: 'Очередь заполнена.',
@@ -62,7 +62,7 @@ const messages = {
     bsod: 'Синій екран', error_flood: 'Купа помилок', vignette: 'Віньєтка', text_captcha: 'Текстова капча', arrow_captcha: 'Капча зі стрілками',
     bsodDetail: 'Жартівливий синій екран на весь монітор.', error_floodDetail: 'Каскад вікон із вигаданими помилками.', vignetteDetail: 'Затемнення з невеликою видимою ділянкою гри.', text_captchaDetail: 'Код, який потрібно ввести з клавіатури.', arrow_captchaDetail: 'Послідовність стрілок для введення з клавіатури.',
     focusTitle: 'Важливо: ефект може збити фокус гри або капчі',
-    focusBody: 'Капчі одразу запитують фокус і блокують мишу максимум на 5 секунд. Клавіатура працює; Esc або Ctrl + Shift + F12 зупиняє ефект. Деякі ігри можуть згорнутися або перестати приймати керування. До ефіру перевір ефекти у своїй грі. За потреби поверни фокус вручну.',
+    focusBody: 'Капчі одразу запитують фокус і блокують мишу максимум на 5 секунд. Клавіатура працює; Ctrl + Shift + F12 зупиняє ефект. Деякі ігри можуть згорнутися або перестати приймати керування. До ефіру перевір ефекти у своїй грі. За потреби поверни фокус вручну.',
     acknowledge: 'Я прочитав попередження і перевірю ефекти до ефіру',
     pause: 'Пауза', resume: 'Продовжити', stop: 'Стоп', tray: 'У трей', theme: 'Змінити тему', language: 'Мова',
     ready: 'Готово', paused: 'На паузі', queued: 'У черзі', active: 'Активно', delayed: 'Тест через', seconds: 'с',
@@ -89,7 +89,7 @@ const messages = {
     allow: 'Режим дозволений', refund: 'Бали буде повернено', hold: 'Купівля очікує повторної перевірки',
     profile: 'Профіль', openProfile: 'Відкрити папку', backup: 'Резервна копія', backupDone: 'Резервну копію створено', emptyHistory: 'Поки немає подій', when: 'Час', event: 'Подія', viewer: 'Глядач',
     started: 'Запущено', solved: 'Капчу розв’язано', stopped: 'Зупинено', finished: 'Завершено', renderFailed: 'Помилка вікна ефекту', startupFailed: 'Помилка запуску',
-    emergency: 'Аварійна зупинка: Ctrl + Shift + F12. У капчі також працює Esc.', shortcutMissing: 'Гаряча клавіша зайнята. Використай «Стоп» у вікні або меню трея.',
+    emergency: 'Аварійна зупинка: Ctrl + Shift + F12.', shortcutMissing: 'Гаряча клавіша зайнята. Використай «Стоп» у вікні або меню трея.',
     guide: 'Інструкція', copyright: 'Локальні жартівливі ефекти. Без мережевих атак.',
     invalidValue: 'Перевір значення полів.', invalidSources: 'Перевір список джерел.', pcSourceRequired: 'Вкажи хоча б одне ігрове джерело ПК.', invalidSound: 'Вибери аудіофайл до 20 МБ: WAV, MP3, OGG, FLAC або M4A.',
     acknowledgeFirst: 'Спочатку підтвердь попередження про фокус.', testAlreadyScheduled: 'Тест уже заплановано. Скасуй його кнопкою «Стоп».', emptyCategory: 'У цій категорії немає ввімкнених ефектів із ненульовою вагою.', queueFull: 'Черга заповнена.',
@@ -110,7 +110,7 @@ const messages = {
     bsod: 'Blue screen', error_flood: 'Error flood', vignette: 'Vignette', text_captcha: 'Text captcha', arrow_captcha: 'Arrow captcha',
     bsodDetail: 'A playful blue screen across the monitor.', error_floodDetail: 'A cascade of fictional error windows.', vignetteDetail: 'Darkness with a small visible area of the game.', text_captchaDetail: 'A code to enter using the keyboard.', arrow_captchaDetail: 'An arrow sequence to enter using the keyboard.',
     focusTitle: 'Important: effects may take focus away from the game or captcha',
-    focusBody: 'Captchas immediately request focus and lock the mouse for up to 5 seconds. The keyboard stays available; Esc or Ctrl + Shift + F12 stops the effect. Some games may minimize or stop accepting controls. Test effects in your game before going live. Restore focus manually when needed.',
+    focusBody: 'Captchas immediately request focus and lock the mouse for up to 5 seconds. The keyboard stays available; Ctrl + Shift + F12 stops the effect. Some games may minimize or stop accepting controls. Test effects in your game before going live. Restore focus manually when needed.',
     acknowledge: 'I have read the warning and will test effects before streaming',
     pause: 'Pause', resume: 'Resume', stop: 'Stop', tray: 'Minimize to tray', theme: 'Switch theme', language: 'Language',
     ready: 'Ready', paused: 'Paused', queued: 'Queued', active: 'Active', delayed: 'Test in', seconds: 's',
@@ -137,7 +137,7 @@ const messages = {
     allow: 'Mode allowed', refund: 'Points will be refunded', hold: 'Purchase waiting for retry',
     profile: 'Profile', openProfile: 'Open folder', backup: 'Back up', backupDone: 'Backup created', emptyHistory: 'No events yet', when: 'Time', event: 'Event', viewer: 'Viewer',
     started: 'Started', solved: 'Captcha solved', stopped: 'Stopped', finished: 'Finished', renderFailed: 'Effect window failed', startupFailed: 'Startup failed',
-    emergency: 'Emergency stop: Ctrl + Shift + F12. Esc also works inside captchas.', shortcutMissing: 'Shortcut is unavailable. Use Stop in the app or tray menu.',
+    emergency: 'Emergency stop: Ctrl + Shift + F12.', shortcutMissing: 'Shortcut is unavailable. Use Stop in the app or tray menu.',
     guide: 'Guide', copyright: 'Local playful effects. No network attacks.',
     invalidValue: 'Check the field values.', invalidSources: 'Check the source names.', pcSourceRequired: 'Enter at least one PC game source.', invalidSound: 'Choose an audio file up to 20 MB: WAV, MP3, OGG, FLAC or M4A.',
     acknowledgeFirst: 'Acknowledge the focus warning first.', testAlreadyScheduled: 'A test is already scheduled. Cancel it with Stop.', emptyCategory: 'This category has no enabled effects with positive weight.', queueFull: 'Queue is full.',
@@ -146,6 +146,7 @@ const messages = {
 };
 
 Object.assign(messages.ru, {
+	systemBusy: 'Тяжёлый эффект сейчас недоступен: высокая нагрузка или занята очередь',
 	frost: 'Заморозить экран', frostFull: 'Полная заморозка', frostTest: 'Добавить иней сейчас',
 	frostHint: 'Участок на 30 секунд. Четвёртый при трёх активных заморозит весь экран на 10 секунд. В это время баллы возвращаются.',
 	invert_wasd: 'WASD наоборот', invert_mouse: 'Инверсия мыши',
@@ -157,6 +158,7 @@ Object.assign(messages.ru, {
 	inputUnavailable: 'Перехват управления недоступен. Эффект остановлен.', inputSafetyUnavailable: 'Аварийная горячая клавиша недоступна: перехват управления не запускается.'
 });
 Object.assign(messages.uk, {
+	systemBusy: 'Важкий ефект зараз недоступний: високе навантаження або зайнята черга',
 	frost: 'Заморозити екран', frostFull: 'Повна заморозка', frostTest: 'Додати іній зараз',
 	frostHint: 'Ділянка на 30 секунд. Четверта за трьох активних заморозить увесь екран на 10 секунд. У цей час бали повертаються.',
 	invert_wasd: 'WASD навпаки', invert_mouse: 'Інверсія миші',
@@ -168,6 +170,7 @@ Object.assign(messages.uk, {
 	inputUnavailable: 'Перехоплення керування недоступне. Ефект зупинено.', inputSafetyUnavailable: 'Аварійна гаряча клавіша недоступна: перехоплення не запускається.'
 });
 Object.assign(messages.en, {
+	systemBusy: 'Heavy effect unavailable: high load or busy queue',
 	frost: 'Freeze screen', frostFull: 'Full freeze', frostTest: 'Add frost now',
 	frostHint: 'Each patch lasts 30 seconds. A fourth while three are active freezes the entire screen for 10 seconds. Purchases during that time are refunded.',
 	invert_wasd: 'Reversed WASD', invert_mouse: 'Inverted mouse',

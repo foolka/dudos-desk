@@ -42,7 +42,7 @@
 		function motion(leaving, elapsed = 0) {
 			animation?.cancel();
 			let name = leaving ? p.exit : p.enter, ms = leaving ? p.exitMs : p.enterMs;
-			if (name === 'none' || !ms) return;
+			if (active.lite || name === 'none' || !ms) return;
 			if (matchMedia('(prefers-reduced-motion: reduce)').matches) { name = 'fade'; ms = Math.min(ms, 150); }
 			animation = frame.animate(frames(name, leaving ? p.exitTo : p.enterFrom, leaving), { duration: ms, easing: leaving ? 'ease-in' : 'ease-out', fill: 'both' });
 			animation.currentTime = Math.min(ms, elapsed);

@@ -30,13 +30,14 @@ async function captchaSize(value) {
   await page.waitForFunction(size => {
     const frame = document.querySelector('#preview').contentWindow;
     const rect = frame.document.querySelector('.captcha')?.getBoundingClientRect();
-    return rect && Math.abs(rect.width - 820 * size / 100 * frame.innerWidth / 1920) < 1;
+    return rect && Math.abs(rect.width - 820 * size / 100 * Math.min(frame.innerWidth / 1920, frame.innerHeight / 1080)) < 1;
   }, value);
   const geometry = await card.evaluate(el => {
     const r = el.getBoundingClientRect();
     return { x: r.x, y: r.y, width: r.width, height: r.height, viewportWidth: innerWidth, viewportHeight: innerHeight };
   });
-  assert.ok(Math.abs(geometry.width - 820 * value / 100 * geometry.viewportWidth / 1920) < 1, JSON.stringify({ value, ...geometry }));
+  const fit = Math.min(geometry.viewportWidth / 1920, geometry.viewportHeight / 1080);
+  assert.ok(Math.abs(geometry.width - 820 * value / 100 * fit) < 1, JSON.stringify({ value, ...geometry }));
   assert.ok(geometry.x >= 0 && geometry.y >= 0);
   assert.ok(geometry.x + geometry.width <= geometry.viewportWidth && geometry.y + geometry.height <= geometry.viewportHeight);
 }
@@ -111,6 +112,13 @@ async function captchaSize(value) {
         await page.locator('#language').selectOption(language);
         await page.waitForFunction(value => document.documentElement.lang === value, language);
         await page.frameLocator('#preview').locator('.b-input-effect').waitFor();
+        assert.ok(await page.frameLocator('#preview').locator('.b-input-effect').evaluate(async banner => {
+          const snow = getComputedStyle(banner, '::before').backgroundImage;
+          const decorations = getComputedStyle(banner, '::after').backgroundImage;
+          const images = new Set([...(snow + ', ' + decorations).matchAll(/url\("([^"]+)"\)/g)].map(m => m[1]));
+          await Promise.all([...images].map(src => { const img = new Image(); img.src = src; return img.decode(); }));
+          return images.size === 3 && [...banner.children].every(n => n.scrollWidth <= n.clientWidth);
+        }));
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       }
       await page.locator('[data-field=duration]').fill('25');

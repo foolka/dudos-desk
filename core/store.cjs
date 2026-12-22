@@ -22,6 +22,7 @@ function selectProfile(production, test, override) {
 }
 
 class Store {
+  activityVersion = 0;
   constructor(root) {
     this.root = root;
     fs.mkdirSync(root, { recursive: true });
@@ -96,11 +97,15 @@ class Store {
   redemption(id) { const row = this.db.prepare('SELECT result FROM redemptions WHERE id=?').get(id); return row ? JSON.parse(row.result) : null; }
   remember(id, result) { this.db.prepare('INSERT OR REPLACE INTO redemptions VALUES(?,?,?)').run(id, Date.now(), JSON.stringify(result)); }
   purchase(id) { const row = this.db.prepare('SELECT data FROM purchases WHERE id=?').get(id); return row ? JSON.parse(row.data) : null; }
-  savePurchase(id, data) { this.db.prepare('INSERT INTO purchases VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(id, data.at, JSON.stringify(data)); }
+  savePurchase(id, data) {
+    this.db.prepare('INSERT INTO purchases VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(id, data.at, JSON.stringify(data));
+    this.activityVersion++;
+  }
   purchases(limit = 300) { return this.db.prepare('SELECT data FROM purchases ORDER BY at DESC LIMIT ?').all(limit).map(row => JSON.parse(row.data)); }
   log(code, data = {}) {
     try {
       this.db.prepare('INSERT INTO history(at,code,data) VALUES(?,?,?)').run(Date.now(), code, JSON.stringify(data));
+      this.activityVersion++;
       this.db.exec('DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY id DESC LIMIT 300)');
     } catch {
       // History must never prevent the emergency stop from dismissing a window.

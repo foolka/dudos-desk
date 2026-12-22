@@ -17,23 +17,23 @@ class Frost {
   }
 
   // A fourth purchase replaces all partial layers; they never return afterwards.
-  add(key, user, rewardId) {
+  add(key, user, rewardId, eventId = randomUUID()) {
     const { store, now } = this.engine;
     const startedAt = now();
     const live = this.layers.filter(layer => layer.endsAt > startedAt);
     if (live.some(layer => layer.full)) throw Error('frostFull');
     const free = [0, 1, 2].filter(slot => !live.some(layer => layer.slot === slot));
     const full = !free.length;
-    const eventId = randomUUID();
     const layer = { eventId, full, startedAt, endsAt: startedAt + (full ? 10000 : 30000),
       layout: live[0]?.layout ?? randomInt(65536), slot: full ? -1 : free[randomInt(free.length)] };
+    if (this.engine.load() !== 'normal') layer.lite = true;
     const result = { ok: true, decision: 'accepted', eventId, effect: 'frost' };
-    if (key) {
+    if (rewardId) {
       if (full) {
         const recent = store.meta('fullFrostWindows') || [];
         store.setMeta('fullFrostWindows', [...recent.slice(-63), { rewardId, startedAt, endsAt: layer.endsAt }]);
       }
-      store.remember(key, result);
+      if (key) store.remember(key, result);
     }
     this.layers = full ? [layer] : [...live, layer];
     store.log('started', { effect: 'frost', user, eventId });
@@ -56,6 +56,7 @@ class Frost {
         this.layers = this.layers.filter(layer => layer.endsAt > time);
         this.schedule();
         this.engine.changed();
+        this.engine.pump();
       }, Math.max(0, end - now()));
     }
   }

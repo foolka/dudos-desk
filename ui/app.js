@@ -1,5 +1,6 @@
 let state, selected = 'bsod', view = 'effects', draft = null, dirty = false, previewReady = false, toastTimer;
 let settingsRevision = 0;
+let awake = true, refreshTimer, pollRevision = 0;
 const rewardDrafts = {}, rewardDirty = new Set();
 const icons = { bsod: 'monitor-x', error_flood: 'panels-top-left', vignette: 'scan-eye', text_captcha: 'text-cursor-input', arrow_captcha: 'move', invert_wasd: 'keyboard', invert_mouse: 'mouse-pointer-2' };
 const $ = selector => document.querySelector(selector);
@@ -197,7 +198,7 @@ function updateChance() {
   $('#chance').textContent = (sum && draft.enabled ? 100 * Number(draft.weight) / sum : 0).toFixed(1) + '%';
 }
 function preview() {
-  if (!previewReady || !draft) return;
+  if (!awake || !previewReady || !draft) return;
   if (draft.kind === 'fullscreen') {
     if ($('#effect-form') && !$('#effect-form').checkValidity()) return;
     $('#preview')?.contentWindow.postMessage({ type: 'preview', active: { ...structuredClone(draft), ...fullscreenPreviewUrls(draft), eventId: crypto.randomUUID(), audioTarget: 'off' } }, '*');
@@ -207,16 +208,37 @@ function preview() {
 }
 addEventListener('message', event => { if (event.source === $('#preview')?.contentWindow && event.data?.type === 'previewReady') { previewReady = true; preview(); } });
 
-// Poll status without replacing form fields while the user types.
+// The main window owns visibility. Keep drafts, but stop previews and reads in the tray.
+function panel(visible) {
+  clearTimeout(refreshTimer);
+  pollRevision++;
+  const waking = !awake && visible;
+  awake = visible;
+  if (!state) return;
+  if (!awake) {
+    $('#preview')?.contentWindow.postMessage({ type: 'preview', active: null }, '*');
+    return;
+  }
+  if (waking && draft?.kind !== 'fullscreen') preview();
+  refreshTimer = setTimeout(refresh, 60);
+}
+window.onDeskPanel?.(panel);
+
+// Poll only lightweight status while the editor is open. Ignore stale responses.
 async function refresh() {
+  if (!awake) return;
+  const poll = ++pollRevision;
   try {
     const revision = settingsRevision;
-    const value = await call('state');
+    const value = await call('state', { statusOnly: true, activityVersion: state.activityVersion });
+    if (poll !== pollRevision) return;
     if (revision !== settingsRevision) value.settings = state.settings;
-    state = value; updateStatus(); if (view === 'history') updateHistory();
+    state = { ...state, ...value };
+    updateStatus();
+    if (view === 'history' && value.history) updateHistory();
   }
   catch {}
-  setTimeout(refresh, 750);
+  if (poll === pollRevision) refreshTimer = setTimeout(refresh, state.runtime?.active || state.runtime?.delayed || state.runtime?.frost?.length ? 750 : 2000);
 }
 document.addEventListener('input', event => {
   if (event.target.dataset.presentation && draft?.kind === 'fullscreen') {
@@ -324,4 +346,9 @@ document.addEventListener('click', async event => {
     else if (['openProfile', 'tray', 'guide'].includes(action)) await call(action);
   } catch {}
 });
-call('state').then(value => { state = value; render(); void refresh(); }).catch(() => {});
+call('state').then(value => {
+  state = value;
+  if (!pollRevision) awake = value.awake;
+  render();
+  if (awake) void refresh();
+}).catch(() => {});

@@ -1,10 +1,11 @@
 (() => {
-  const VERSION = '0.7.1';
+  const VERSION = '0.8.0';
   const stage = document.getElementById('stage');
   const desktop = !!window.dudosEffect;
   const preview = new URLSearchParams(location.search).has('preview');
   if (preview) document.documentElement.classList.add('is-preview');
   const key = location.hash.slice(1);
+  let compact = false;
   const inputCopy = {
     ru: { invert_wasd: 'Управление наоборот', invert_mouse: 'Мышь наоборот', keyboard: 'W ↔ S     A ↔ D', mouse: '← →     ↑ ↓' },
     uk: { invert_wasd: 'Керування навпаки', invert_mouse: 'Миша навпаки', keyboard: 'W ↔ S     A ↔ D', mouse: '← →     ↑ ↓' },
@@ -18,8 +19,16 @@
   let current = null, timers = [], audio = null, audioUrl = null, audioContext = null, lastSuccess = Date.now(), progress = 0, generation = 0;
   let fullscreen = null;
 
-  // Keep the OBS canvas and in-app preview geometrically identical.
-  function resize() { stage.style.transform = `scale(${innerWidth / 1920}, ${innerHeight / 1080})`; }
+  // Fill the display for fullscreen effects, but keep the two small panels proportional.
+  function resize() {
+    stage.style.width = compact ? '640px' : '';
+    const x = Math.max(1, innerWidth) / (compact ? 640 : 1920);
+    const y = compact ? x : Math.max(1, innerHeight) / 1080;
+    const fit = Math.min(x, y);
+    stage.style.transform = `scale(${x}, ${y})`;
+    stage.style.setProperty('--panel-x', fit / x);
+    stage.style.setProperty('--panel-y', fit / y);
+  }
   addEventListener('resize', resize); resize();
   function node(tag, className, text) {
     const el = document.createElement(tag); el.className = className;
@@ -70,6 +79,7 @@
   }
   function render(active) {
     if (!active) { if (current) clear(); return; }
+    stage.classList.toggle('is-lite', !!active.lite);
     if (active.eventId === current?.eventId) {
       if (fullscreen) { current = active; fullscreen.update(active); return; }
       if (!desktop) { current = active; paintCaptcha(); }
@@ -98,6 +108,7 @@
       let seed = active.seed || 1;
       const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
       const elapsed = preview ? 0 : Math.max(0, Date.now() - active.startedAt);
+      const batches = new Map();
       for (let i = 0; i < active.errorCount; i++) {
         const left = Math.round(random() * 1280), top = Math.round(random() * 840);
         const at = Math.min(95, active.duration * 800 / active.errorCount) * i;
@@ -108,16 +119,26 @@
           el.append(node('div', 'error__bar', 'Dudos Desk'), body, node('div', 'error__ok', 'OK'));
           stage.append(el);
         };
-        if (at <= elapsed) draw(); else timers.push(setTimeout(draw, at - elapsed));
+        const deadline = active.lite ? Math.floor(at / 67) * 67 : at;
+        if (deadline <= elapsed) draw();
+        else {
+          if (!batches.has(deadline)) batches.set(deadline, []);
+          batches.get(deadline).push(draw);
+        }
       }
+      for (const [deadline, draws] of batches) timers.push(setTimeout(() => {
+        for (const draw of draws) draw();
+      }, deadline - elapsed));
     } else if (['invert_wasd', 'invert_mouse'].includes(active.id)) {
       const labels = inputCopy[active.language] || inputCopy.en;
-      const banner = node('div', 'b-input-effect');
+      const banner = node('div', 'b-input-effect' + (active.id === 'invert_mouse' ? ' b-input-effect_mouse' : ''));
       const timer = node('div', 'b-input-effect__time');
       banner.append(node('div', 'b-input-effect__title', labels[active.id]), node('div', 'b-input-effect__keys', labels[active.id === 'invert_wasd' ? 'keyboard' : 'mouse']), timer);
       const tick = () => {
-        timer.textContent = (preview ? active.duration : Math.max(0, Math.ceil((active.endsAt - Date.now()) / 1000))) + ' s';
-        if (!preview && current?.eventId === active.eventId) timers.push(setTimeout(tick, 250));
+        const value = (preview ? active.duration : Math.max(0, Math.ceil((active.endsAt - Date.now()) / 1000))) + (active.language === 'en' ? ' s' : ' с');
+        if (timer.textContent !== value) timer.textContent = value;
+        const left = active.endsAt - Date.now();
+        if (!preview && left > 0 && current?.eventId === active.eventId) timers.push(setTimeout(tick, (left % 1000 || 1000) + 1));
       };
       tick(); stage.append(banner);
     } else if (['text_captcha', 'arrow_captcha'].includes(active.id)) {
@@ -132,7 +153,7 @@
         active.arrows.forEach(key => row.append(node('div', 'arrow', symbols[key]))); card.append(row);
       } else {
         card.append(node('div', 'captcha__code', active.code));
-        const input = node('input', ''); input.maxLength = 6; input.autocomplete = 'off'; input.spellcheck = false; input.setAttribute('aria-label', t[2]);
+        const input = node('input', 'captcha__input'); input.maxLength = 6; input.autocomplete = 'off'; input.spellcheck = false; input.setAttribute('aria-label', t[2]);
         input.readOnly = !desktop;
         input.addEventListener('input', () => {
           if (!desktop || current?.eventId !== active.eventId || current.captcha.solved) return;
@@ -150,15 +171,27 @@
         card.append(input, node('div', 'captcha__error', ''));
       }
       if (!preview) {
-        const timer = node('div', 'countdown'); card.append(timer);
-        const tick = () => { timer.textContent = Math.max(0, Math.ceil((active.endsAt - Date.now()) / 1000)) + ' s'; if (current?.eventId === active.eventId) timers.push(setTimeout(tick, 500)); };
+        const timer = node('div', 'countdown');
+        card.append(timer);
+        const tick = () => {
+          const left = active.endsAt - Date.now();
+          timer.textContent = Math.max(0, Math.ceil(left / 1000)) + ' s';
+          if (left > 0 && current?.eventId === active.eventId) timers.push(setTimeout(tick, (left % 1000 || 1000) + 1));
+        };
         tick();
       }
+      const footer = node('div', 'captcha__footer');
+      const stopLabel = { ru: 'Стоп', uk: 'Стоп', en: 'Stop' };
+      footer.append(node('span', 'captcha__stop', stopLabel[active.language] || stopLabel.en),
+        node('kbd', 'captcha__keys', 'Ctrl + Shift + F12'));
+      const counter = card.querySelector('.countdown');
+      if (counter) footer.append(counter);
+      card.append(footer);
       stage.append(card);
       paintCaptcha();
       if (desktop) {
         card.tabIndex = -1;
-        (card.querySelector('input') || card).focus({ preventScroll: true });
+        focusCaptcha();
         void window.dudosEffect.ready?.(active.eventId);
       }
     }
@@ -192,7 +225,11 @@
   }
   addEventListener('keydown', event => {
     if (!desktop || !current) return;
-    if (event.key === 'Escape') { void window.dudosEffect.stop(); return; }
+    if (event.key === 'F12' && event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey) {
+      event.preventDefault();
+      if (!event.repeat) void window.dudosEffect.stop();
+      return;
+    }
     if (current.id !== 'arrow_captcha' || current.captcha.solved || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
     event.preventDefault();
     if (event.key === current.arrows[progress]) progress++;
@@ -202,9 +239,35 @@
     if (progress === current.arrows.length) finishCaptcha();
     else void publishCaptcha();
   });
+  // Restore the field within the window only, never take focus back from another app.
+  function focusCaptcha() {
+    if (!current?.captcha || current.captcha.solved) return;
+    (stage.querySelector('.captcha__input') || stage.querySelector('.captcha'))?.focus({ preventScroll: true });
+  }
   if (desktop) {
-    window.dudosEffect.onFocus?.(() => (stage.querySelector('.captcha input') || stage.querySelector('.captcha'))?.focus({ preventScroll: true }));
-    window.dudosEffect.onState(render); void window.dudosEffect.state().then(render);
+    window.dudosEffect.onFocus?.(focusCaptcha);
+    window.addEventListener('focus', focusCaptcha);
+    window.addEventListener('pointerdown', event => {
+      if (!stage.querySelector('.captcha') || event.target.closest('.captcha__input')) return;
+      event.preventDefault();
+      focusCaptcha();
+    });
+    window.addEventListener('keydown', event => {
+      if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && stage.querySelector('.captcha')) {
+        event.preventDefault();
+        focusCaptcha();
+      }
+    });
+    if (window.dudosEffect.passive) {
+      window.dudosEffect.onScene(async scene => {
+        if (compact !== scene.compact) { compact = scene.compact; resize(); }
+        render(scene.active);
+        await window.renderFrost(scene.layers);
+      });
+      window.warmFrost();
+    } else {
+      window.dudosEffect.onState(render); void window.dudosEffect.state().then(render);
+    }
   }
   else if (preview) {
     addEventListener('message', event => {
@@ -214,16 +277,24 @@
     parent.postMessage({ type: 'previewReady' }, '*');
   } else {
     // Polling reconnects after app or network restarts, without reloading OBS by hand.
+    window.warmFrost();
+    let since = '';
     const tick = async () => {
+      let delay = 350;
       try {
-        const response = await fetch('/api/state?version=' + VERSION, { headers: { Authorization: 'Bearer ' + key }, signal: AbortSignal.timeout(2000) });
+        const response = await fetch('/api/state?version=' + VERSION + since, { headers: { Authorization: 'Bearer ' + key }, signal: AbortSignal.timeout(2800) });
         if (response.status === 409) { clear(); location.reload(); return; }
         if (!response.ok) throw Error('offline');
         const data = await response.json(); lastSuccess = Date.now();
         window.renderFrost(data.frost);
         render(data.active);
-      } catch { if (Date.now() - lastSuccess > 3000) { clear(); window.renderFrost(); } }
-      setTimeout(tick, 350);
+        since = '&since=' + data.revision;
+        delay = 40;
+      } catch {
+        since = '';
+        if (Date.now() - lastSuccess > 3000) { clear(); window.renderFrost(); }
+      }
+      setTimeout(tick, delay);
     };
     void tick();
   }

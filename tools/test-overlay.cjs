@@ -69,8 +69,8 @@ async function pixels(page, png) {
     assert.equal(engine.active.eventId, activeId);
     assert.equal(engine.queue[0].eventId, queuedId);
     engine.stop();
-    // Compare scaled geometry at both OBS resolutions without desktop activation.
-    for (const viewport of [{ width: 1920, height: 1080 }, { width: 1280, height: 720 }]) {
+    // A pair of undistorted raster strands must fit above both captcha titles.
+    for (const viewport of [{ width: 1920, height: 1080 }, { width: 1280, height: 720 }, { width: 1680, height: 720 }, { width: 960, height: 720 }]) {
       await page.setViewportSize(viewport);
       for (const id of ['text_captcha', 'arrow_captcha']) {
         let baseHeight;
@@ -80,7 +80,22 @@ async function pixels(page, png) {
           await page.locator('.captcha').waitFor();
           const r = await page.locator('.captcha').boundingBox();
           if (scale === 100) baseHeight = r.height;
-          assert.ok(Math.abs(r.width - 820 * scale / 100 * viewport.width / 1920) < 1);
+          assert.ok(Math.abs(r.width - 820 * scale / 100 * Math.min(viewport.width / 1920, viewport.height / 1080)) < 1);
+          const intact = await page.locator('.captcha').evaluate(async card => {
+            const strand = getComputedStyle(card, '::before');
+            const img = new Image();
+            img.src = strand.backgroundImage.split('"')[1];
+            await img.decode();
+            const height = parseFloat(strand.height);
+            const width = parseFloat(strand.width) * parseFloat(strand.backgroundSize) / 100;
+            const bounds = card.getBoundingClientRect();
+            const fit = bounds.width / card.offsetWidth;
+            return /^50%( auto)?$/.test(strand.backgroundSize) && strand.backgroundRepeat === 'repeat-x' &&
+              Math.abs(width / height - img.naturalWidth / img.naturalHeight) < .01 &&
+              Math.abs(fit - bounds.height / card.offsetHeight) < .01 &&
+              height + parseFloat(strand.top) < parseFloat(getComputedStyle(card).paddingTop);
+          });
+          assert.ok(intact, 'Garland aspect ratio or panel scale is incorrect');
           assert.ok(Math.abs(r.height - baseHeight * scale / 100) < 1);
           assert.ok(Math.abs(r.x + r.width / 2 - viewport.width / 2) < 1);
           assert.ok(Math.abs(r.y + r.height / 2 - viewport.height * .48) < 1);
@@ -120,6 +135,13 @@ async function pixels(page, png) {
       assert.equal(await desktop.locator(focusSelector).evaluate(el => el === document.activeElement), true);
       await desktop.evaluate(() => { document.activeElement.blur(); window.refocus(); });
       assert.equal(await desktop.locator(focusSelector).evaluate(el => el === document.activeElement), true);
+      await desktop.mouse.click(24, 24);
+      await desktop.keyboard.press('Escape');
+      assert.equal(await desktop.evaluate(() => window.stopped), false);
+      assert.ok(await desktop.locator(focusSelector).evaluate(el => el === document.activeElement));
+      assert.equal(await desktop.locator('.captcha__keys').textContent(), 'Ctrl + Shift + F12');
+      await desktop.keyboard.press('Control+Shift+F12');
+      assert.equal(await desktop.evaluate(() => window.stopped), true);
       await page.locator('.captcha').waitFor();
       assert.deepEqual(await page.locator('.captcha').boundingBox(), await desktop.locator('.captcha').boundingBox());
       await page.evaluate(() => { window.originalCard = document.querySelector('.captcha'); });
@@ -168,7 +190,7 @@ async function pixels(page, png) {
       assert.equal(await desktop.evaluate(() => window.completed), active.eventId);
       assert.equal(engine.active.startedAt, startedAt); assert.equal(engine.active.endsAt, endsAt);
       assert.equal(engine.active.captcha.solved, true);
-      await desktop.keyboard.press('Escape'); assert.equal(await desktop.evaluate(() => window.stopped), true);
+
       await page.waitForFunction(() => document.querySelector('#stage').children.length === 0);
       assert.equal(engine.active, null);
       await desktop.close();
@@ -177,18 +199,17 @@ async function pixels(page, png) {
     const counts = [], density = [];
     for (let n = 1; n <= 4; n++) {
       engine.test('frost');
-      await page.waitForFunction(num => document.querySelectorAll('.b-frost__ice').length === num, n === 4 ? 1 : n);
+      await page.waitForFunction(num => Number(document.querySelector('.b-frost__ice')?.dataset.count) === num, n === 4 ? 1 : n);
       if (n === 2) {
         await page.reload();
-        await page.waitForFunction(() => document.querySelectorAll('.b-frost__ice').length === 2);
+        await page.waitForFunction(() => document.querySelector('.b-frost__ice')?.dataset.count === '2');
       }
-      await page.waitForTimeout(700);
-      const artwork = await page.locator('.b-frost__spray').evaluateAll(async els => {
-        await Promise.all(els.map(img => img.decode()));
-        return { assets: new Set(els.map(img => img.src)).size, sizes: els.map(img => [img.width, img.naturalWidth]) };
-      });
-      assert.equal(artwork.assets, 2);
-      assert.ok(artwork.sizes.every(([width, native]) => width > 0 && width <= native));
+      const ice = page.locator('.b-frost__ice');
+      const revision = await ice.getAttribute('data-revision');
+      await page.waitForTimeout(780);
+      assert.equal(await ice.getAttribute('data-revision'), revision);
+      assert.equal(await ice.count(), 1);
+      assert.ok(await ice.evaluate(c => c.width <= 1920 && c.height <= 1080 && c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((x,i)=>i%4===3 && x>15)));
       const png = await page.screenshot({ omitBackground: true });
       const alpha = await pixels(page, png);
       counts.push(alpha.visible);
@@ -198,11 +219,14 @@ async function pixels(page, png) {
     console.log('Frost visible pixels', counts);
     assert.ok(counts[3] > 500000);
     assert.ok(density[3] > 1.2 * density[2]);
-    for (let i = 0; i < 3; i++) assert.ok(Math.abs(counts[i] / counts[3] - (i + 1) / 3) < .11);
+    for (let i = 0; i < 3; i++) {
+      const fraction = (counts[i] - (counts[i - 1] || 0)) / counts[3];
+      assert.ok(fraction > .11 && fraction <= .205, 'Circular frost coverage: ' + fraction);
+    }
     engine.stop();
     await page.waitForFunction(() => !document.querySelector('.b-frost__ice'));
     assert.equal((await pixels(page, await page.screenshot({ omitBackground: true }))).visible, 0);
     assert.deepEqual(errors, []);
-    console.log('Overlay: 7 nonblank effects, input-effect countdowns without hooks, protocol reload preserves active/queued work, captcha scale/centering/bounds, read-only live mirror, transparent backgrounds, reconnect and Esc verified without desktop activation.');
+    console.log('Overlay: 7 nonblank effects, input-effect countdowns without hooks, protocol reload preserves active/queued work, captcha scale/centering/bounds, read-only live mirror, transparent backgrounds, reconnect, Esc ignored and Ctrl+Shift+F12 verified without desktop activation.');
   } finally { await browser.close(); server.close(); engine.dispose(); store.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
