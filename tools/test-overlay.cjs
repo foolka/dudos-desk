@@ -7,7 +7,53 @@ const { Store } = require('../core/store.cjs');
 const { Engine } = require('../core/engine.cjs');
 const { payload } = require('../core/model.cjs');
 const { createServer } = require('../core/server.cjs');
+const { checkPanel } = require('./check-panel.cjs');
+const { pathToFileURL } = require('node:url');
 const root = path.resolve(__dirname, '..');
+
+// Exercise the file-based preview and the compact click-through renderer without Electron.
+async function checkLocalPanels(browser, store, errors) {
+  const url = pathToFileURL(path.join(root, 'overlay/index.html')).href;
+  const preview = await browser.newPage({ viewport: { width: 640, height: 360 } });
+  const passive = await browser.newPage({ viewport: { width: 640, height: 230 } });
+  for (const mock of [preview, passive]) mock.on('pageerror', error => errors.push(error.message));
+  await passive.addInitScript(() => {
+    window.dudosEffect = { passive: true, onScene: callback => { window.showMock = callback; } };
+  });
+  await preview.goto(url + '?preview=1');
+  await passive.goto(url);
+  for (const id of ['text_captcha', 'arrow_captcha', 'invert_wasd', 'invert_mouse']) {
+    const active = payload(store.effects().find(e => e.id === id), 'MOCK', store.settings());
+    const captcha = id.endsWith('captcha');
+    const selector = captcha ? '.captcha' : '.b-input-effect';
+    await preview.evaluate(value => window.postMessage({ type: 'preview', active: value }, '*'), active);
+    const panel = preview.locator(selector);
+    const frame = await checkPanel(panel, true);
+    assert.equal(frame.seconds, active.duration);
+    if (captcha) assert.equal(await panel.locator('.captcha__keys').textContent(), 'Ctrl + Shift + F12');
+    if (id === 'text_captcha') assert.ok(await panel.locator('.captcha__input').evaluate(input => input.readOnly));
+    if (!captcha) {
+      const lite = id === 'invert_mouse';
+      await passive.emulateMedia({ reducedMotion: lite ? 'no-preference' : 'reduce' });
+      await passive.evaluate(value => window.showMock({
+        compact: true, layers: [], active: { ...value, endsAt: Date.now() + value.duration * 500 }
+      }), { ...active, lite });
+      const banner = passive.locator(selector);
+      const box = await banner.boundingBox();
+      assert.ok(box.x === 40 && box.y === 54 && box.width === 560 && Math.round(box.height) === 106);
+      const first = await checkPanel(banner);
+      assert.ok(first.remaining > 0 && first.remaining <= 0.5);
+      assert.equal(await banner.evaluate(el => getComputedStyle(el, '::after').transitionDuration), '0s');
+      await passive.waitForFunction(seconds => parseInt(document.querySelector('.b-input-effect__time').textContent, 10) < seconds, first.seconds);
+      assert.ok((await checkPanel(banner)).remaining < first.remaining);
+      assert.equal((await checkPanel(panel, true)).seconds, frame.seconds);
+    }
+    await preview.evaluate(() => window.postMessage({ type: 'preview', active: null }, '*'));
+    await panel.waitFor({ state: 'detached' });
+  }
+  await passive.close();
+  await preview.close();
+}
 
 // Read screenshot alpha with the browser's PNG decoder, not DOM visibility alone.
 async function pixels(page, png) {
@@ -33,6 +79,7 @@ async function pixels(page, png) {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   const errors = [];
   try {
+    await checkLocalPanels(browser, store, errors);
     const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${port}/overlay#${store.meta('overlayKey')}`);
@@ -50,10 +97,12 @@ async function pixels(page, png) {
       if (effect.id.startsWith('invert_')) {
         assert.ok(alpha.visible < alpha.total / 4);
         assert.equal(await page.locator('.captcha').count(), 0);
-        const first = parseInt(await page.locator('.b-input-effect__time').textContent(), 10);
+        const banner = page.locator('.b-input-effect');
+        const first = await checkPanel(banner);
         await page.evaluate(() => { window.originalBanner = document.querySelector('.b-input-effect'); });
         await page.waitForTimeout(1100);
-        assert.ok(parseInt(await page.locator('.b-input-effect__time').textContent(), 10) < first);
+        const next = await checkPanel(banner);
+        assert.ok(next.seconds < first.seconds && next.remaining < first.remaining);
         assert.equal(await page.evaluate(() => window.originalBanner === document.querySelector('.b-input-effect')), true);
         if (process.env.DUDOS_OVERLAY_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.DUDOS_OVERLAY_SCREENSHOTS, effect.id + '-obs.png'), omitBackground: true });
       }
@@ -69,7 +118,7 @@ async function pixels(page, png) {
     assert.equal(engine.active.eventId, activeId);
     assert.equal(engine.queue[0].eventId, queuedId);
     engine.stop();
-    // A pair of undistorted raster strands must fit above both captcha titles.
+    // The OBS rail must leave the captcha content and panel scale intact.
     for (const viewport of [{ width: 1920, height: 1080 }, { width: 1280, height: 720 }, { width: 1680, height: 720 }, { width: 960, height: 720 }]) {
       await page.setViewportSize(viewport);
       for (const id of ['text_captcha', 'arrow_captcha']) {
@@ -81,21 +130,7 @@ async function pixels(page, png) {
           const r = await page.locator('.captcha').boundingBox();
           if (scale === 100) baseHeight = r.height;
           assert.ok(Math.abs(r.width - 820 * scale / 100 * Math.min(viewport.width / 1920, viewport.height / 1080)) < 1);
-          const intact = await page.locator('.captcha').evaluate(async card => {
-            const strand = getComputedStyle(card, '::before');
-            const img = new Image();
-            img.src = strand.backgroundImage.split('"')[1];
-            await img.decode();
-            const height = parseFloat(strand.height);
-            const width = parseFloat(strand.width) * parseFloat(strand.backgroundSize) / 100;
-            const bounds = card.getBoundingClientRect();
-            const fit = bounds.width / card.offsetWidth;
-            return /^50%( auto)?$/.test(strand.backgroundSize) && strand.backgroundRepeat === 'repeat-x' &&
-              Math.abs(width / height - img.naturalWidth / img.naturalHeight) < .01 &&
-              Math.abs(fit - bounds.height / card.offsetHeight) < .01 &&
-              height + parseFloat(strand.top) < parseFloat(getComputedStyle(card).paddingTop);
-          });
-          assert.ok(intact, 'Garland aspect ratio or panel scale is incorrect');
+          await checkPanel(page.locator('.captcha'));
           assert.ok(Math.abs(r.height - baseHeight * scale / 100) < 1);
           assert.ok(Math.abs(r.x + r.width / 2 - viewport.width / 2) < 1);
           assert.ok(Math.abs(r.y + r.height / 2 - viewport.height * .48) < 1);
@@ -129,7 +164,7 @@ async function pixels(page, png) {
           complete: async id => { const solved = await window.sendComplete(id); if (solved) window.completed = id; return solved; },
           stop: async () => { window.stopped = true; } };
       }, engine.active);
-      await desktop.goto(`http://127.0.0.1:${port}/overlay`);
+      await desktop.goto(pathToFileURL(path.join(root, 'overlay/index.html')).href);
       await desktop.waitForFunction(id => window.readyId === id, active.eventId);
       const focusSelector = id === 'text_captcha' ? '.captcha input' : '.captcha';
       assert.equal(await desktop.locator(focusSelector).evaluate(el => el === document.activeElement), true);
@@ -140,6 +175,10 @@ async function pixels(page, png) {
       assert.equal(await desktop.evaluate(() => window.stopped), false);
       assert.ok(await desktop.locator(focusSelector).evaluate(el => el === document.activeElement));
       assert.equal(await desktop.locator('.captcha__keys').textContent(), 'Ctrl + Shift + F12');
+      const card = desktop.locator('.captcha');
+      const initial = await checkPanel(card);
+      await desktop.waitForFunction(seconds => parseInt(document.querySelector('.countdown').textContent, 10) < seconds, initial.seconds);
+      assert.ok((await checkPanel(card)).remaining < initial.remaining);
       await desktop.keyboard.press('Control+Shift+F12');
       assert.equal(await desktop.evaluate(() => window.stopped), true);
       await page.locator('.captcha').waitFor();
@@ -147,8 +186,10 @@ async function pixels(page, png) {
       await page.evaluate(() => { window.originalCard = document.querySelector('.captcha'); });
       const startedAt = engine.active.startedAt, endsAt = engine.active.endsAt;
       if (id === 'text_captcha') {
-        await desktop.locator('input').fill('Ab23');
+        await desktop.locator('.captcha__input').click();
+        await desktop.keyboard.type('Ab23');
         await page.waitForFunction(() => document.querySelector('input')?.value === 'Ab23');
+        assert.equal(await desktop.locator('.captcha__input').evaluate(el => el === document.activeElement), true);
         await desktop.locator('input').press('Backspace');
         await page.waitForFunction(() => document.querySelector('input')?.value === 'Ab2');
         assert.equal(await page.locator('input').getAttribute('readonly'), '');

@@ -4,7 +4,7 @@ const path = require('node:path');
 const { timingSafeEqual } = require('node:crypto');
 const { FILE, TYPES } = require('./fullscreen.cjs');
 const PORT = 18778;
-const OVERLAY_VERSION = '0.8.0';
+const OVERLAY_VERSION = '0.8.1';
 
 function equal(value, expected) {
   return typeof value === 'string' && Buffer.byteLength(value) === Buffer.byteLength(expected) && timingSafeEqual(Buffer.from(value), Buffer.from(expected));
@@ -58,6 +58,7 @@ function createServer({ store, engine, root, port = PORT }) {
         stream.on('error', () => res.destroy()); res.on('close', () => stream.destroy()); stream.pipe(res); return;
       }
       if (req.method === 'GET' && ['/garland.webp', '/snow.webp', '/snowflake.webp', '/ornament.webp',
+        '/clay.webp', '/ink.webp', '/seal.webp', '/meter.webp',
         '/frost.webp', '/frost-cluster.webp', '/frost-frond.webp'].includes(url.pathname)) {
         const stream = fs.createReadStream(path.join(root, 'overlay', url.pathname.slice(1)));
         res.setHeader('Content-Type', 'image/webp');

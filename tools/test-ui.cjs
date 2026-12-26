@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const { checkPanel } = require('./check-panel.cjs');
 const root = path.resolve(__dirname, '..');
 const profile = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'dudos-ui-')));
 const output = process.env.DUDOS_UI_SCREENSHOTS || path.join(root, 'docs/screenshots'); fs.mkdirSync(output, { recursive: true });
@@ -36,6 +37,7 @@ async function captchaSize(value) {
     const r = el.getBoundingClientRect();
     return { x: r.x, y: r.y, width: r.width, height: r.height, viewportWidth: innerWidth, viewportHeight: innerHeight };
   });
+  await checkPanel(card, true);
   const fit = Math.min(geometry.viewportWidth / 1920, geometry.viewportHeight / 1080);
   assert.ok(Math.abs(geometry.width - 820 * value / 100 * fit) < 1, JSON.stringify({ value, ...geometry }));
   assert.ok(geometry.x >= 0 && geometry.y >= 0);
@@ -112,13 +114,7 @@ async function captchaSize(value) {
         await page.locator('#language').selectOption(language);
         await page.waitForFunction(value => document.documentElement.lang === value, language);
         await page.frameLocator('#preview').locator('.b-input-effect').waitFor();
-        assert.ok(await page.frameLocator('#preview').locator('.b-input-effect').evaluate(async banner => {
-          const snow = getComputedStyle(banner, '::before').backgroundImage;
-          const decorations = getComputedStyle(banner, '::after').backgroundImage;
-          const images = new Set([...(snow + ', ' + decorations).matchAll(/url\("([^"]+)"\)/g)].map(m => m[1]));
-          await Promise.all([...images].map(src => { const img = new Image(); img.src = src; return img.decode(); }));
-          return images.size === 3 && [...banner.children].every(n => n.scrollWidth <= n.clientWidth);
-        }));
+        await checkPanel(page.frameLocator('#preview').locator('.b-input-effect'), true);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       }
       await page.locator('[data-field=duration]').fill('25');

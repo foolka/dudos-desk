@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = '0.8.0';
+  const VERSION = '0.8.1';
   const stage = document.getElementById('stage');
   const desktop = !!window.dudosEffect;
   const preview = new URLSearchParams(location.search).has('preview');
@@ -77,6 +77,19 @@
       });
     } catch {}
   }
+  // Preview has no deadline. Both live views use one tick for the label and meter.
+  function countdown(panel, timer, active, unit) {
+    const duration = active.duration * 1000;
+    // Align updates to the event deadline, including after a reconnect.
+    function tick() {
+      const left = preview ? duration : Math.max(0, active.endsAt - Date.now());
+      const value = Math.ceil(left / 1000) + unit;
+      if (timer.textContent !== value) timer.textContent = value;
+      panel.style.setProperty('--remaining', preview ? 1 : Math.min(1, left / duration));
+      if (!preview && left > 0 && current?.eventId === active.eventId) timers.push(setTimeout(tick, (left % 1000 || 1000) + 1));
+    }
+    tick();
+  }
   function render(active) {
     if (!active) { if (current) clear(); return; }
     stage.classList.toggle('is-lite', !!active.lite);
@@ -132,15 +145,11 @@
     } else if (['invert_wasd', 'invert_mouse'].includes(active.id)) {
       const labels = inputCopy[active.language] || inputCopy.en;
       const banner = node('div', 'b-input-effect' + (active.id === 'invert_mouse' ? ' b-input-effect_mouse' : ''));
+      if (desktop || preview) banner.classList.add('b-input-effect_compact');
       const timer = node('div', 'b-input-effect__time');
       banner.append(node('div', 'b-input-effect__title', labels[active.id]), node('div', 'b-input-effect__keys', labels[active.id === 'invert_wasd' ? 'keyboard' : 'mouse']), timer);
-      const tick = () => {
-        const value = (preview ? active.duration : Math.max(0, Math.ceil((active.endsAt - Date.now()) / 1000))) + (active.language === 'en' ? ' s' : ' с');
-        if (timer.textContent !== value) timer.textContent = value;
-        const left = active.endsAt - Date.now();
-        if (!preview && left > 0 && current?.eventId === active.eventId) timers.push(setTimeout(tick, (left % 1000 || 1000) + 1));
-      };
-      tick(); stage.append(banner);
+      countdown(banner, timer, active, active.language === 'en' ? ' s' : ' с');
+      stage.append(banner);
     } else if (['text_captcha', 'arrow_captcha'].includes(active.id)) {
       const arrows = active.id === 'arrow_captcha';
       const card = node('div', 'captcha');
@@ -170,22 +179,12 @@
         });
         card.append(input, node('div', 'captcha__error', ''));
       }
-      if (!preview) {
-        const timer = node('div', 'countdown');
-        card.append(timer);
-        const tick = () => {
-          const left = active.endsAt - Date.now();
-          timer.textContent = Math.max(0, Math.ceil(left / 1000)) + ' s';
-          if (left > 0 && current?.eventId === active.eventId) timers.push(setTimeout(tick, (left % 1000 || 1000) + 1));
-        };
-        tick();
-      }
       const footer = node('div', 'captcha__footer');
+      const timer = node('div', 'countdown');
       const stopLabel = { ru: 'Стоп', uk: 'Стоп', en: 'Stop' };
       footer.append(node('span', 'captcha__stop', stopLabel[active.language] || stopLabel.en),
-        node('kbd', 'captcha__keys', 'Ctrl + Shift + F12'));
-      const counter = card.querySelector('.countdown');
-      if (counter) footer.append(counter);
+        node('kbd', 'captcha__keys', 'Ctrl + Shift + F12'), timer);
+      countdown(card, timer, active, ' s');
       card.append(footer);
       stage.append(card);
       paintCaptcha();
